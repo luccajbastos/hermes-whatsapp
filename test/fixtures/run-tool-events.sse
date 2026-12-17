@@ -1,0 +1,31 @@
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466556.2808883, "tool": "terminal", "preview": "TZ=America/Sao_Paulo date +%d/%m/%Y", "tool_call_id": "call_85cd0b5aa31949478ba303a6a24d62af", "seq": 0}
+
+id: 1
+data: {"event": "tool.completed", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466556.4024456, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_85cd0b5aa31949478ba303a6a24d62af", "preview": "", "seq": 1}
+
+id: 2
+data: {"event": "message.delta", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466558.031807, "delta": "\n\n16", "seq": 2}
+
+id: 3
+data: {"event": "message.delta", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466558.0324202, "delta": "/", "seq": 3}
+
+id: 4
+data: {"event": "message.delta", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466558.0328794, "delta": "12", "seq": 4}
+
+id: 5
+data: {"event": "message.delta", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466558.0332716, "delta": "/", "seq": 5}
+
+id: 6
+data: {"event": "message.delta", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466558.0336366, "delta": "202", "seq": 6}
+
+id: 7
+data: {"event": "message.delta", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466558.03397, "delta": "6", "seq": 7}
+
+id: 8
+data: {"event": "run.completed", "run_id": "run_2400337756d7450187641c36c74c6d9b", "timestamp": 1797466558.3426538, "output": "16/12/2026", "usage": {"input_tokens": 36437, "output_tokens": 43, "total_tokens": 36480}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 8}
+
+: stream closed
+

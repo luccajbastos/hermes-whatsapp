@@ -1,0 +1,22 @@
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_0cde3865f1904cc99ace9d3bf185e67e", "timestamp": 1797466551.5428524, "tool": "vision_analyze", "preview": "Qual a cor?", "tool_call_id": "call_85dd96ade99247e2be12a26b16212da9", "seq": 0}
+
+id: 1
+data: {"event": "tool.completed", "run_id": "run_0cde3865f1904cc99ace9d3bf185e67e", "timestamp": 1797466551.5612814, "tool": "vision_analyze", "duration": 0, "error": false, "tool_call_id": "call_85dd96ade99247e2be12a26b16212da9", "preview": "", "seq": 1}
+
+id: 2
+data: {"event": "message.delta", "run_id": "run_0cde3865f1904cc99ace9d3bf185e67e", "timestamp": 1797466553.3886445, "delta": "\n\nV", "seq": 2}
+
+id: 3
+data: {"event": "message.delta", "run_id": "run_0cde3865f1904cc99ace9d3bf185e67e", "timestamp": 1797466553.389874, "delta": "erm", "seq": 3}
+
+id: 4
+data: {"event": "message.delta", "run_id": "run_0cde3865f1904cc99ace9d3bf185e67e", "timestamp": 1797466553.3908846, "delta": "elha", "seq": 4}
+
+id: 5
+data: {"event": "run.completed", "run_id": "run_0cde3865f1904cc99ace9d3bf185e67e", "timestamp": 1797466553.9005818, "output": "Vermelha", "usage": {"input_tokens": 36127, "output_tokens": 109, "total_tokens": 36236}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 5}
+
+: stream closed
+
