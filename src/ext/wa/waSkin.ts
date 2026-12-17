@@ -41,6 +41,7 @@ ${P} .hwa-btn:hover { opacity: 1; }
 /* the mic, as in WhatsApp: a green circle (the button slot would hand it a dark colour on a dark background) */
 ${P} .hwa-btn.hwa-mic { background: #21c063; color: #0b141a; opacity: 1; width: 40px; height: 40px; padding: 0; }
 ${P} .hwa-btn.hwa-mic.hwa-recording { background: #e5484d; color: #fff; }
+${P} .hwa-rec { min-height: 40px; padding: 0 4px; }
 ${P} textarea.hwa-input { display: block; width: 100%; box-sizing: border-box; background: transparent; border: 0; outline: 0; resize: none; color: inherit; font: inherit; line-height: 20px; max-height: 120px; padding: 9px 0; margin: 0; }
 ${P} .hwa-ticks { margin-left: 3px; font-size: 11px; letter-spacing: -3px; color: #53bdeb; }
 ${P} .hwa-pending .hwa-ticks { color: inherit; opacity: .6; }
@@ -97,13 +98,13 @@ export const waSkin: ChatSkin = {
     const inputWrap = el("div", WA.composeInputWrap);
     add(p.input, WA.composeInput);
     p.input.placeholder = "Digite uma mensagem";
-    inputWrap.append(p.input);
+    inputWrap.append(p.input, p.recBox); // while recording the bar takes the box's place
     icon(p.attach, ATTACH_SVG);
     icon(p.stopBtn, STOP_SVG);
     icon(p.sendBtn, SEND_SVG);
     icon(p.micBtn, MIC_SVG);
     const right = el("div", WA.composeButtonSlot);
-    right.append(p.recBox, p.stopBtn, p.micBtn, p.sendBtn);
+    right.append(p.stopBtn, p.micBtn, p.sendBtn);
     pill.append(p.attach, p.file, inputWrap, right);
     box.append(pill);
     footerRow.append(box);

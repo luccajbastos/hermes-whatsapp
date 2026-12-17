@@ -1,6 +1,8 @@
 import { mountChatView, type ChatSkin } from "../../src/ui/chatView";
 import type { Conversation, ViewState } from "../../src/core/conversation";
 import type { Dictation, DictationHandlers } from "../../src/ui/dictation";
+import type { Recording } from "../../src/ui/recorder";
+import type { VoiceStore } from "../../src/ui/voice";
 
 const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null };
 
@@ -25,7 +27,7 @@ function fakeDictation() {
   return { d, calls, say: (t: string) => h!.onText(t), end: (e?: string) => h!.onEnd(e) };
 }
 
-function mount(initial: Partial<ViewState> = {}, extra: { onHeaderClick?: () => void; dictation?: () => Dictation | null } = {}) {
+function mount(initial: Partial<ViewState> = {}, extra: { onHeaderClick?: () => void; dictation?: () => Dictation | null; recorder?: () => Promise<Recording | null>; voiceStore?: VoiceStore } = {}) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = host.attachShadow({ mode: "open" });
@@ -40,15 +42,23 @@ export function chatViewContract(name: string, s: ChatSkin | undefined) {
   describe(name, () => {
     beforeEach(() => { skin = s; });
 
-    describe("dictation", () => {
+    describe("voice message", () => {
       const q = (root: ShadowRoot, sel: string) => root.querySelector(sel) as HTMLElement;
       const shown = (e: HTMLElement | null) => !!e && !e.hidden && !e.closest("[hidden]");
-      const setup = (text = "") => {
+      const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+      function fakeStore(have: Record<string, string> = {}) {
+        const saved: [string, string][] = [];
+        return { saved, save: async (k: string, v: string) => { saved.push([k, v]); }, load: async (k: string) => have[k] ?? null };
+      }
+      const setup = (o: { recording?: Recording | null; have?: Record<string, string>; initial?: Partial<ViewState> } = {}) => {
         const fd = fakeDictation();
-        const m = mount({}, { dictation: () => fd.d });
+        const calls: string[] = [];
+        const fakeRec = { calls, stop: async () => { calls.push("stop"); return "data:audio/webm;base64,AA"; }, cancel: () => { calls.push("cancel"); } };
+        const rec = o.recording === undefined ? fakeRec : o.recording;
+        const store = fakeStore(o.have);
+        const m = mount(o.initial ?? {}, { dictation: () => fd.d, recorder: async () => rec, voiceStore: store });
         const ta = m.root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
-        if (text) { ta.value = text; ta.dispatchEvent(new Event("input")); }
-        return { ...m, fd, ta, mic: q(m.root, ".hwa-mic"), send: q(m.root, ".hwa-send") };
+        return { ...m, fd, rec: rec as any, store, ta, mic: q(m.root, ".hwa-mic"), send: q(m.root, ".hwa-send") };
       };
 
       test("an empty box shows the mic instead of send; typing swaps them back", () => {
@@ -67,57 +77,95 @@ export function chatViewContract(name: string, s: ChatSkin | undefined) {
         expect(shown(q(root, ".hwa-send"))).toBe(true);
       });
 
-      test("the mic starts once; clicking it again stops", () => {
-        const { root, mic, fd } = setup();
+      test("recording replaces the box with cancel, timer and the words so far", async () => {
+        const { root, mic, fd, ta } = setup();
         mic.click();
+        await flush();
         expect(fd.calls).toEqual(["start"]);
         expect(mic.classList.contains("hwa-recording")).toBe(true);
         expect(shown(q(root, ".hwa-rec"))).toBe(true);
+        expect(shown(ta)).toBe(false);
         expect(q(root, ".hwa-rec-time").textContent).toBe("0:00");
-        mic.click();
-        expect(fd.calls).toEqual(["start", "stop"]);
+        fd.say("olá mundo");
+        expect(q(root, ".hwa-rec-live").textContent).toBe("olá mundo");
       });
 
-      test("dictated text goes after what was typed and stays when it ends", () => {
-        const { root, mic, send, fd, ta } = setup();
-        ta.value = "veja";
+      test("clicking the mic again sends it at once as a voice message and keeps the recording", async () => {
+        vi.useFakeTimers();
+        try {
+          const { root, mic, fd, rec, store, calls, ta } = setup();
+          mic.click();
+          await flush();
+          fd.say("olá mundo");
+          vi.advanceTimersByTime(3000);
+          mic.click();
+          expect(fd.calls).toEqual(["start", "stop"]);
+          fd.end();
+          await flush();
+          expect(rec.calls).toEqual(["stop"]);
+          expect(store.saved).toEqual([["voice:🎤 0:03 · olá mundo", "data:audio/webm;base64,AA"]]);
+          expect(calls.send).toEqual([["🎤 0:03 · olá mundo", []]]);
+          expect(shown(q(root, ".hwa-rec"))).toBe(false);
+          expect(shown(ta)).toBe(true);
+          expect(ta.value).toBe("");
+        } finally { vi.useRealTimers(); }
+      });
+
+      test("when Chrome ends on its own (silence) it is sent too", async () => {
+        const { fd, mic, calls } = setup();
         mic.click();
-        fd.say("isso aqui");
-        expect(ta.value).toBe("veja isso aqui");
+        await flush();
+        fd.say("oi");
         fd.end();
-        expect(mic.classList.contains("hwa-recording")).toBe(false);
-        expect(shown(q(root, ".hwa-rec"))).toBe(false);
-        expect(ta.value).toBe("veja isso aqui");
-        expect(shown(send)).toBe(true);
+        await flush();
+        expect(calls.send?.[0]?.[0]).toBe("🎤 0:00 · oi");
       });
 
-      test("cancel puts the box back as it was", () => {
-        const { root, mic, fd, ta } = setup();
-        ta.value = "veja";
+      test("nothing heard: nothing is sent, the mic is released and a note shows", async () => {
+        const { root, fd, mic, calls, rec } = setup();
         mic.click();
-        fd.say("isso aqui");
-        (q(root, ".hwa-rec-cancel") as HTMLButtonElement).click();
-        expect(fd.calls).toEqual(["start", "cancel"]);
-        expect(ta.value).toBe("veja");
-        expect(shown(q(root, ".hwa-rec"))).toBe(false);
+        await flush();
+        fd.end();
+        await flush();
+        expect(calls.send).toBeUndefined();
+        expect(rec.calls).toContain("cancel");
+        expect(q(root, ".hwa-rec-error")?.textContent).toBe("Não ouvi nada. Tente de novo.");
       });
 
-      test("an error shows above the box and clears when dictating again", () => {
-        const { root, mic, fd } = setup();
+      test("a recognizer error with no words shows that error", async () => {
+        const { root, fd, mic, calls } = setup();
         mic.click();
+        await flush();
         fd.end("Sem permissão para usar o microfone.");
+        await flush();
+        expect(calls.send).toBeUndefined();
         expect(q(root, ".hwa-rec-error")?.textContent).toBe("Sem permissão para usar o microfone.");
         mic.click();
         expect(q(root, ".hwa-rec-error")).toBeNull();
       });
 
-      test("sending clears a dictation error", () => {
-        const { root, mic, fd, ta } = setup();
+      test("✕ throws the recording away", async () => {
+        const { root, fd, mic, calls, rec } = setup();
         mic.click();
-        fd.end("Não ouvi nada. Tente de novo.");
-        ta.value = "oi";
-        ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-        expect(q(root, ".hwa-rec-error")).toBeNull();
+        await flush();
+        fd.say("deixa");
+        (q(root, ".hwa-rec-cancel") as HTMLButtonElement).click();
+        await flush();
+        expect(fd.calls).toEqual(["start", "cancel"]);
+        expect(rec.calls).toEqual(["cancel"]);
+        expect(calls.send).toBeUndefined();
+        expect(shown(q(root, ".hwa-rec"))).toBe(false);
+      });
+
+      test("without a recorder it still sends the voice message, with nothing stored", async () => {
+        const { fd, mic, calls, store } = setup({ recording: null });
+        mic.click();
+        await flush();
+        fd.say("oi");
+        fd.end();
+        await flush();
+        expect(calls.send?.[0]?.[0]).toBe("🎤 0:00 · oi");
+        expect(store.saved).toEqual([]);
       });
 
       test("the timer counts seconds while recording", () => {
@@ -130,11 +178,47 @@ export function chatViewContract(name: string, s: ChatSkin | undefined) {
         } finally { vi.useRealTimers(); }
       });
 
-      test("closing the view while recording cancels the dictation", () => {
-        const { mic, fd, view } = setup();
+      test("closing the view while recording cancels both", async () => {
+        const { mic, fd, rec, view } = setup();
         mic.click();
+        await flush();
         view.destroy();
+        await flush();
         expect(fd.calls).toEqual(["start", "cancel"]);
+        expect(rec.calls).toEqual(["cancel"]);
+      });
+
+      const voiceMsg = { id: "1", role: "user" as const, text: "🎤 0:07 · oi tudo bem", images: [], at: Date.now() };
+
+      test("a voice message shows as audio: play, waveform, length and the transcript", async () => {
+        const { root } = setup({ initial: { messages: [voiceMsg] } });
+        const b = root.querySelector(".hwa-msg.hwa-out")!;
+        expect(b.querySelector(".hwa-voice-len")!.textContent).toBe("0:07");
+        expect(b.querySelector(".hwa-voice-text")!.textContent).toBe("oi tudo bem");
+        expect(b.querySelectorAll(".hwa-voice-wave > span")).toHaveLength(28);
+        expect(b.querySelector(".hwa-text")!.textContent).not.toContain("🎤");
+      });
+
+      test("play plays the recording kept on this device", async () => {
+        const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) { return undefined; });
+        try {
+          const { root } = setup({ initial: { messages: [voiceMsg] }, have: { "voice:🎤 0:07 · oi tudo bem": "data:audio/webm;base64,AA" } });
+          await flush();
+          const btn = root.querySelector<HTMLButtonElement>(".hwa-voice-play")!;
+          expect(btn.disabled).toBe(false);
+          btn.click();
+          await flush();
+          expect(play).toHaveBeenCalledTimes(1);
+          expect((play.mock.contexts[0] as HTMLMediaElement).src).toBe("data:audio/webm;base64,AA");
+        } finally { play.mockRestore(); }
+      });
+
+      test("a voice message recorded elsewhere has no sound here", async () => {
+        const { root } = setup({ initial: { messages: [voiceMsg] } });
+        await flush();
+        const btn = root.querySelector<HTMLButtonElement>(".hwa-voice-play")!;
+        expect(btn.disabled).toBe(true);
+        expect(btn.title).toBe("Áudio gravado em outro aparelho");
       });
     });
 
