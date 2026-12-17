@@ -2,6 +2,8 @@ import type { Conversation, ViewState } from "../../core/conversation";
 import { makeAvatar } from "../../ui/avatar";
 import type { mountChatView } from "../../ui/chatView";
 import { setShown } from "./show";
+import { mountAbout, type AboutPanel } from "./aboutPanel";
+import type { AgentAbout } from "../../core/types";
 import { textOn } from "../config";
 import { WA } from "./waClasses";
 import { chatName, formatForward, type ForwardedMessage } from "./messages";
@@ -18,6 +20,10 @@ export type InjectorDeps = {
   order: number;
   /** #rrggbb for the agent's bubbles, avatar and tag; absent = WhatsApp default */
   color?: string;
+  /** shown in the About panel */
+  description?: string;
+  /** model, cron jobs and skills for the About panel (fetched by the worker); no About without it */
+  loadAbout?(): Promise<AgentAbout>;
   onVisibility(visible: boolean): void;
   /** called each time the panel is shown (e.g. to copy WhatsApp's current wallpaper) */
   onShow?(panel: HTMLElement): void;
@@ -55,6 +61,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   let contact: HTMLElement | null = null;
   let panel: HTMLElement | null = null;
   let view: ReturnType<typeof mountChatView> | null = null;
+  let about: AboutPanel | null = null;
   let open = false;
   let mainAtOpen: Element | null = null;
   let chatAtOpen = "";
@@ -146,6 +153,8 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     if (panel?.isConnected) return panel;
     view?.destroy();
     view = null;
+    about?.destroy();
+    about = null;
     panel = doc.createElement("div");
     panel.id = `hwa-panel-${deps.agentId}`;
     panel.className = "hwa-panel";
@@ -157,7 +166,10 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     }
     for (const t of SWALLOW) panel.addEventListener(t, swallow);
     doc.body.append(panel);
-    view = deps.mount(panel, deps.conversation, { agentName: deps.agentName, avatarUrl: deps.avatarUrl, theme, color: deps.color });
+    const loadAbout = deps.loadAbout;
+    const onHeaderClick = loadAbout ? () => about?.open() : undefined;
+    view = deps.mount(panel, deps.conversation, { agentName: deps.agentName, avatarUrl: deps.avatarUrl, theme, color: deps.color, onHeaderClick });
+    if (loadAbout) about = mountAbout(panel, { name: deps.agentName, avatarUrl: deps.avatarUrl, color: deps.color, description: deps.description }, loadAbout);
     resizeObs?.disconnect();
     resizeObs = typeof ResizeObserver === "function" ? new ResizeObserver(placePanel) : null;
     resizeObs?.observe(anchors.side);
@@ -186,6 +198,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   function hide() {
     if (!open) return;
     open = false;
+    about?.close();
     if (panel) setShown(panel, false);
     renderContact();
     deps.onVisibility(false);
@@ -203,7 +216,9 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     if (row) { if (open) hide(); return; } // another agent's contact
     if (open && t?.closest?.("#pane-side")) hide();
   };
-  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && open) hide(); };
+  /** Esc closes the About panel first, then the conversation. */
+  const escape = () => { if (!about?.close()) hide(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && open) escape(); };
 
   const orderOf = (el: Element | null) => (el?.classList.contains("hwa-contact") ? Number((el as HTMLElement).dataset.hwaOrder) : NaN);
   /** Contacts sit right above the chat list, in settings order. */
@@ -230,6 +245,8 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   function detach() {
     contact?.remove();
     panel?.remove();
+    about?.destroy();
+    about = null;
     view?.destroy();
     view = null;
     panel = null;
@@ -316,7 +333,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     routeEvent(e: Event) {
       if (!open) return;
       // the key shield stops keys from our panel before the document listener: handle Esc here
-      if (e.type === "keydown" && (e as KeyboardEvent).key === "Escape") { hide(); return; }
+      if (e.type === "keydown" && (e as KeyboardEvent).key === "Escape") { escape(); return; }
       view?.handleEvent?.(e);
     },
     stop() {

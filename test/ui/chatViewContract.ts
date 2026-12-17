@@ -17,12 +17,12 @@ function fakeConv(initial: Partial<ViewState> = {}) {
 }
 
 let skin: ChatSkin | undefined;
-function mount(initial: Partial<ViewState> = {}) {
+function mount(initial: Partial<ViewState> = {}, extra: { onHeaderClick?: () => void } = {}) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = host.attachShadow({ mode: "open" });
   const f = fakeConv(initial);
-  const view = mountChatView(root, f.conv, { agentName: "Clipador", theme: "light" }, skin);
+  const view = mountChatView(root, f.conv, { agentName: "Clipador", theme: "light", ...extra }, skin);
   return { root, ...f, view };
 }
 
@@ -31,6 +31,14 @@ function mount(initial: Partial<ViewState> = {}) {
 export function chatViewContract(name: string, s: ChatSkin | undefined) {
   describe(name, () => {
     beforeEach(() => { skin = s; });
+
+    test("clicking the header name or avatar calls onHeaderClick", () => {
+      let n = 0;
+      const { root } = mount({}, { onHeaderClick: () => n++ });
+      (root.querySelector(".hwa-name") as HTMLElement).click();
+      (root.querySelector(".hwa-avatar") as HTMLElement).click();
+      expect(n).toBe(2);
+    });
 
     test("messages render on the right side by role, with time and ticks", () => {
       const { root } = mount({ messages: [

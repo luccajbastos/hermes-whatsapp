@@ -362,3 +362,41 @@ test("the contact's avatar and IA tag use the agent color", () => {
   expect((contact().querySelector(".hwa-avatar") as HTMLElement).style.background).toContain("rgb(43, 82, 120)");
   expect((contact().querySelector(".hwa-tag") as HTMLElement).style.background).toContain("rgb(43, 82, 120)");
 });
+
+test("header click opens About; the first Esc closes About, the second closes the panel", async () => {
+  document.body.innerHTML = WA;
+  const f = fakeConv();
+  let headerClick: (() => void) | undefined;
+  const inj = startInjector(document, {
+    mount: ((_r: HTMLElement, _c: unknown, o: { onHeaderClick?: () => void }) => { headerClick = o.onHeaderClick; return { setTheme() {}, focus() {}, destroy() {}, handleEvent() {} }; }) as any,
+    conversation: f.conv, agentName: "Clipador", agentId: "a", order: 0, onVisibility: () => {},
+    description: "d", loadAbout: async () => ({ model: "m", jobs: [], skills: [] }),
+  });
+  current.push(inj);
+  contact().click();
+  headerClick!();
+  await flush();
+  expect(panel()!.classList.contains("hwa-about-open")).toBe(true);
+  inj.routeEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(panel()!.classList.contains("hwa-about-open")).toBe(false);
+  expect(panel()!.hidden).toBe(false);
+  inj.routeEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(panel()!.hidden).toBe(true);
+});
+
+test("hiding the panel also closes About", async () => {
+  document.body.innerHTML = WA;
+  const f = fakeConv();
+  let headerClick: (() => void) | undefined;
+  const inj = startInjector(document, {
+    mount: ((_r: HTMLElement, _c: unknown, o: { onHeaderClick?: () => void }) => { headerClick = o.onHeaderClick; return { setTheme() {}, focus() {}, destroy() {} }; }) as any,
+    conversation: f.conv, agentName: "Clipador", agentId: "a", order: 0, onVisibility: () => {},
+    loadAbout: async () => ({ model: "m", jobs: [], skills: [] }),
+  });
+  current.push(inj);
+  contact().click();
+  headerClick!();
+  document.getElementById("pane-side")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+  contact().click();
+  expect(panel()!.classList.contains("hwa-about-open")).toBe(false);
+});
