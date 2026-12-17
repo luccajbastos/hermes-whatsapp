@@ -1,8 +1,12 @@
 import { build } from "esbuild";
 import { cpSync, existsSync, rmSync } from "node:fs";
 
-rmSync("dist", { recursive: true, force: true });
-const common = { bundle: true, format: "esm", target: "chrome120", sourcemap: false, logLevel: "warning" };
+for (const d of ["dist/ext", "dist/pwa"]) rmSync(d, { recursive: true, force: true }); // dist/pacotes stays
+// HWA_URL / HWA_AGENT (set by `npm run pacote`): the default agent of a client's copy
+const define = {};
+if (process.env.HWA_URL) define.__HWA_DEFAULT_URL__ = JSON.stringify(process.env.HWA_URL);
+if (process.env.HWA_AGENT) define.__HWA_DEFAULT_NAME__ = JSON.stringify(process.env.HWA_AGENT);
+const common = { bundle: true, format: "esm", target: "chrome120", sourcemap: false, logLevel: "warning", define, minifySyntax: Object.keys(define).length > 0 }; // a client build drops the unused default
 
 // Extension: worker + options as modules; the content script is a classic script (IIFE).
 await build({ ...common, entryPoints: { background: "src/ext/background.ts", options: "src/ext/options.ts" }, outdir: "dist/ext" });

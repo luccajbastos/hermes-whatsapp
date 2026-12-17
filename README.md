@@ -46,6 +46,10 @@ Com a Tailscale ligada, abra `https://hermes.tail9f4409.ts.net:10000/app/`, cole
 
 Para publicar uma versão nova: `npm run build && scp -r dist/pwa/* root@<ip-da-vps>:/root/hermes-wa-app/`
 
+## Instalar num cliente
+
+Passo a passo e script (`npm run pacote`) em [INSTALACAO.md](INSTALACAO.md).
+
 ## Desenvolvimento
 
 - `npm test` roda os testes (Vitest). `npm run typecheck` confere os tipos.

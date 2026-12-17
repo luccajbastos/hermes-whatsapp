@@ -16,10 +16,14 @@ export type PublicAgent = Omit<AgentConfig, "apiKey" | "baseUrl" | "sessionTitle
 /** Before multi-agent: a single `config` object in storage. */
 type LegacyConfig = { baseUrl?: string; apiKey?: string; agentName?: string; avatarUrl?: string; sessionTitle?: string };
 
+// `npm run pacote` builds a client's copy with its own agent as the default (esbuild define).
+declare const __HWA_DEFAULT_URL__: string | undefined;
+declare const __HWA_DEFAULT_NAME__: string | undefined;
+
 export const DEFAULT_AGENT: AgentConfig = {
   id: "agente-1",
-  name: "Clipador",
-  baseUrl: "https://hermes.tail9f4409.ts.net:10000/p/clipador",
+  name: typeof __HWA_DEFAULT_NAME__ === "string" ? __HWA_DEFAULT_NAME__ : "Clipador",
+  baseUrl: typeof __HWA_DEFAULT_URL__ === "string" ? __HWA_DEFAULT_URL__ : "https://hermes.tail9f4409.ts.net:10000/p/clipador",
   apiKey: "",
   avatarUrl: "",
   sessionTitle: "Canal WhatsApp",
