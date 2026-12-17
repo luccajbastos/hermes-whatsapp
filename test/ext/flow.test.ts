@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { handleConnection } from "../../src/ext/worker";
-import { DEFAULT_CONFIG } from "../../src/ext/config";
+import { DEFAULT_AGENT } from "../../src/ext/config";
 import { createConversation } from "../../src/core/conversation";
 import type { HermesClient } from "../../src/core/hermesClient";
 import { createRemoteConversation } from "../../src/ext/bridge";
@@ -24,12 +24,12 @@ test("bug: a sent message shows at once as pending while the agent works (worker
   const kv = new Map<string, unknown>();
   const [content, worker] = portPair();
   handleConnection(worker, {
-    getConfig: async () => ({ ...DEFAULT_CONFIG, apiKey: "k" }),
+    getAgent: async () => ({ ...DEFAULT_AGENT, apiKey: "k" }),
     store: { get: async (k) => kv.get(k), set: async (k, v) => { kv.set(k, v); } },
     createClient: () => client,
     createConversation,
     every: () => () => {},
-  });
+  }, "agente-1");
   const remote = createRemoteConversation(() => content);
   const host = document.createElement("div");
   document.body.append(host);
@@ -68,10 +68,10 @@ test("bug: Enter routed through the key shield and injector shows the message as
   const kv = new Map<string, unknown>();
   const [content, worker] = portPair();
   handleConnection(worker, {
-    getConfig: async () => ({ ...DEFAULT_CONFIG, apiKey: "k" }),
+    getAgent: async () => ({ ...DEFAULT_AGENT, apiKey: "k" }),
     store: { get: async (k) => kv.get(k), set: async (k, v) => { kv.set(k, v); } },
     createClient: () => client, createConversation, every: () => () => {},
-  });
+  }, "agente-1");
   const remote = createRemoteConversation(() => content);
   const inj = startInjector(document, { mount: mountChatView, conversation: remote, agentName: "C", onVisibility: (v) => remote.setVisible(v) });
   const shield = installKeyShield(window, (e) => inj.routeEvent(e));

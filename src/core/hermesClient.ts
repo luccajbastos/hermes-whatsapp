@@ -1,5 +1,5 @@
 import { parseSse } from "./sse";
-import { HermesError, type ApiConfig, type ChatMessage, type RunEvent } from "./types";
+import { HermesError, type AgentJob, type AgentSkill, type ApiConfig, type ChatMessage, type RunEvent } from "./types";
 
 const TERMINAL = new Set(["run.completed", "run.failed", "run.cancelled", "run.interrupted"]);
 const IMAGE_MARKER = /\n*\[Image attached at: [^\]]*\](?:\n\[[a-z _-]+\])?/g;
@@ -161,5 +161,24 @@ export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fet
     return (b.data ?? []).map((m: { id: string }) => m.id);
   }
 
-  return { findSessionByTitle, createSession, ensureSession, getMessages, startRun, streamRun, getRun, approve, stopRun, listModels };
+  async function listJobs(): Promise<AgentJob[]> {
+    const b = await getJson("/api/jobs");
+    const when = (v: unknown) => { const t = typeof v === "string" ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null; };
+    return (b.jobs ?? []).map((j: any): AgentJob => ({
+      id: String(j.id ?? ""),
+      name: String(j.name ?? ""),
+      schedule: String(j.schedule_display ?? j.schedule?.display ?? ""),
+      nextRunAt: when(j.next_run_at),
+      lastRunAt: when(j.last_run_at),
+      lastStatus: typeof j.last_status === "string" ? j.last_status : null,
+      paused: j.enabled === false || j.state === "paused",
+    }));
+  }
+
+  async function listSkills(): Promise<AgentSkill[]> {
+    const b = await getJson("/v1/skills");
+    return (b.data ?? []).map((s: any) => ({ name: String(s.name ?? ""), description: String(s.description ?? "") }));
+  }
+
+  return { findSessionByTitle, createSession, ensureSession, getMessages, startRun, streamRun, getRun, approve, stopRun, listModels, listJobs, listSkills };
 }

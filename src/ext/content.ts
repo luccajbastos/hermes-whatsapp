@@ -1,5 +1,6 @@
 import { mountChatView } from "../ui/chatView";
-import { createRemoteConversation, PORT_NAME } from "./bridge";
+import { createRemoteConversation, portName } from "./bridge";
+import type { PublicAgent } from "./config";
 import { startInjector } from "./wa/injector";
 import { findAnchors } from "./wa/selectors";
 import { installKeyShield } from "./keyShield";
@@ -34,7 +35,10 @@ async function main() {
     console.warn("[hermes-wa] o WhatsApp não carregou a lista de conversas em 3 min; nada foi alterado");
     return;
   }
-  const conversation = createRemoteConversation(() => chrome.runtime.connect({ name: PORT_NAME }));
+  const agents: PublicAgent[] = await chrome.runtime.sendMessage({ type: "hwa:agents" }).catch(() => []);
+  const first = agents[0];
+  if (!first) { console.warn("[hermes-wa] nenhum agente configurado nas opções"); return; }
+  const conversation = createRemoteConversation(() => chrome.runtime.connect({ name: portName(first.id) }));
   let started = false; // the worker re-announces the agent on every reconnect
   conversation.onAgent((agent) => {
     if (started) return;
@@ -42,14 +46,14 @@ async function main() {
     const injector = startInjector(document, {
       mount: (root, conv, o) => mountChatView(root, conv, o, waSkin),
       conversation,
-      agentName: agent.agentName,
+      agentName: agent.name,
       avatarUrl: agent.avatarUrl,
       onVisibility: (v) => conversation.setVisible(v),
       onShow: (panel) => syncWallpaper(document, panel),
     });
     routeEvent = (e) => injector.routeEvent(e);
     try {
-      const menu = startMessageMenu(document, { agentName: agent.agentName, onForward: (m, mode) => injector.forward(m, mode) });
+      const menu = startMessageMenu(document, { agentName: agent.name, onForward: (m, mode) => injector.forward(m, mode) });
       document.addEventListener("hwa:instance", () => menu.stop(), { once: true });
     } catch (e) {
       console.warn("[hermes-wa] não consegui ligar o encaminhamento pelo menu", e);

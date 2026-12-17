@@ -142,3 +142,20 @@ test("I2: plain requests time out as network errors", async () => {
   const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, impl, { requestTimeoutMs: 50 });
   await expect(c.listModels()).rejects.toMatchObject({ kind: "network" });
 });
+
+test("listJobs maps the Hermes job shape (null dates stay null, disabled = paused)", async () => {
+  const f = fakeFetch({ "GET /api/jobs": () => json(fx("jobs.json")) });
+  const jobs = await createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl).listJobs();
+  expect(jobs).toEqual([
+    { id: "j2", name: "Relatório semanal", schedule: "toda segunda 09:00", nextRunAt: null, lastRunAt: null, lastStatus: null, paused: true },
+    { id: "j1", name: "Cortes do dia", schedule: "todo dia 09:00", nextRunAt: Date.parse("2026-12-17T09:00:00-03:00"), lastRunAt: Date.parse("2026-12-16T09:00:02-03:00"), lastStatus: "ok", paused: false },
+  ]);
+});
+
+test("listSkills reads data[] as name + description", async () => {
+  const f = fakeFetch({ "GET /v1/skills": () => json(fx("skills.json")) });
+  expect(await createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl).listSkills()).toEqual([
+    { name: "clip-cutter", description: "Corta vídeos" },
+    { name: "scheduler", description: "Agenda postagens" },
+  ]);
+});

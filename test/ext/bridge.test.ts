@@ -131,3 +131,10 @@ test("while the panel is visible the worker is pinged so Chrome does not stop it
     vi.useRealTimers();
   }
 });
+
+test("port names carry the agent id", async () => {
+  const { portName, agentIdFrom } = await import("../../src/ext/bridge");
+  expect(agentIdFrom(portName("agente-2"))).toBe("agente-2");
+  expect(agentIdFrom("outra")).toBeNull();
+  expect(agentIdFrom("hwa:")).toBeNull();
+});

@@ -2,22 +2,25 @@ import { createConversation as createConv, errorText, type Conversation, type Ke
 import type { HermesClient } from "../core/hermesClient";
 import type { ApiConfig } from "../core/types";
 import { EMPTY_STATE, exposeConversation, type PortLike, type ToContent, type ToWorker } from "./bridge";
-import type { ExtConfig } from "./config";
+import { toPublic, type AgentConfig } from "./config";
+import type { AgentAbout } from "../core/types";
 
 export const REFRESH_MS = 30_000;
 const NO_KEY = "Configure a chave do Hermes nas opções da extensão.";
+const REMOVED = "Agente removido das opções. Recarregue a aba.";
 
 export type WorkerDeps = {
-  getConfig(): Promise<ExtConfig>;
+  getAgent(id: string): Promise<AgentConfig | undefined>;
   store: KeyValueStore;
   createClient(cfg: ApiConfig): HermesClient;
   createConversation: typeof createConv;
   every(ms: number, fn: () => void): () => void;
 };
 
-/** One connected WhatsApp tab: owns its Conversation; the API key never leaves this side. */
-export function handleConnection(port: PortLike, deps: WorkerDeps): void {
+/** One WhatsApp tab talking to one agent: owns its Conversation; the API key never leaves this side. */
+export function handleConnection(port: PortLike, deps: WorkerDeps, agentId: string): void {
   let conv: Conversation | null = null;
+  let client: HermesClient | null = null;
   let initializing: Promise<void> | null = null;
   let stopTimer: (() => void) | null = null;
   let unexpose: (() => void) | null = null;
@@ -26,10 +29,11 @@ export function handleConnection(port: PortLike, deps: WorkerDeps): void {
   const postError = (error: string) => post({ type: "state", state: { ...EMPTY_STATE, error } });
 
   async function init() {
-    const cfg = await deps.getConfig();
-    post({ type: "agent", agent: { agentName: cfg.agentName, avatarUrl: cfg.avatarUrl || undefined } });
+    const cfg = await deps.getAgent(agentId);
+    if (!cfg) { postError(REMOVED); return; }
+    post({ type: "agent", agent: toPublic(cfg) });
     if (!cfg.apiKey) { postError(NO_KEY); return; }
-    const client = deps.createClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey });
+    client = deps.createClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey });
     let sessionId: string;
     try {
       sessionId = await client.ensureSession(cfg.sessionTitle);
@@ -51,8 +55,22 @@ export function handleConnection(port: PortLike, deps: WorkerDeps): void {
     return initializing;
   };
 
+  async function about(): Promise<AgentAbout> {
+    if (!client) await ensureInit();
+    if (!client) throw new Error("Hermes indisponível.");
+    const [models, jobs, skills] = await Promise.all([client.listModels(), client.listJobs(), client.listSkills()]);
+    const order = (n: number | null) => n ?? Number.POSITIVE_INFINITY;
+    jobs.sort((a, b) => Number(a.paused) - Number(b.paused) || order(a.nextRunAt) - order(b.nextRunAt));
+    return { model: models[0] ?? null, jobs, skills };
+  }
+
   port.onMessage.addListener(async (m: ToWorker) => {
-    if (m?.type === "visibility") {
+    if (m?.type === "about") {
+      about().then(
+        (value) => post({ type: "result", id: m.id, ok: true, value }),
+        (e: unknown) => post({ type: "result", id: m.id, ok: false, error: errorText(e) }),
+      );
+    } else if (m?.type === "visibility") {
       stopTimer?.();
       stopTimer = null;
       if (m.visible) {

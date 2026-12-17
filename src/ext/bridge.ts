@@ -1,4 +1,6 @@
 import type { Conversation, ViewState } from "../core/conversation";
+import type { AgentAbout } from "../core/types";
+import type { PublicAgent } from "./config";
 
 /** The subset of chrome.runtime.Port the bridge needs (lets tests use a fake pair). */
 export type PortLike = {
@@ -8,14 +10,18 @@ export type PortLike = {
   disconnect(): void;
 };
 
-export const PORT_NAME = "hwa";
+const PORT_PREFIX = "hwa:";
+/** One port per agent: its name carries the agent id. */
+export const portName = (agentId: string) => PORT_PREFIX + agentId;
+export const agentIdFrom = (name: string) => (name.startsWith(PORT_PREFIX) && name.length > PORT_PREFIX.length ? name.slice(PORT_PREFIX.length) : null);
 const METHODS = ["refresh", "send", "resume", "answerApproval", "stop"] as const;
 type Method = (typeof METHODS)[number];
 
-export type AgentInfo = { agentName: string; avatarUrl?: string };
+export type AgentInfo = PublicAgent;
 
 export type ToWorker =
   | { type: "call"; id: number; method: Method; args: unknown[] }
+  | { type: "about"; id: number }
   | { type: "visibility"; visible: boolean }
   | { type: "ping" };
 
@@ -35,6 +41,8 @@ const PING_MS = 20_000;
 export type RemoteConversation = Conversation & {
   setVisible(visible: boolean): void;
   onAgent(fn: (a: AgentInfo) => void): void;
+  /** the agent's model, cron jobs and skills, fetched by the worker (which holds the key) */
+  about(): Promise<AgentAbout>;
   close(): void;
 };
 
@@ -114,20 +122,22 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
     return p;
   }
 
-  const call = (method: Method, args: unknown[]) =>
+  const request = (make: (id: number) => ToWorker) =>
     new Promise<any>((resolve, reject) => {
       const p = open();
       if (!p) return reject(new Error(RELOAD));
       const id = nextId++;
       pending.set(id, { resolve, reject });
       try {
-        p.postMessage({ type: "call", id, method, args } satisfies ToWorker);
+        p.postMessage(make(id));
       } catch {
         pending.delete(id);
         die();
         reject(new Error(RELOAD));
       }
     });
+
+  const call = (method: Method, args: unknown[]) => request((id) => ({ type: "call", id, method, args }));
 
   open();
 
@@ -146,6 +156,7 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
       syncPing();
     },
     onAgent: (f) => { agentSubs.add(f); if (agent) f(agent); },
+    about: () => request((id) => ({ type: "about", id })),
     close: () => { closed = true; port?.disconnect(); port = null; },
   };
 }

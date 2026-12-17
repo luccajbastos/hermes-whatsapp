@@ -1,0 +1,4 @@
+{"jobs":[
+ {"id":"j2","name":"Relatório semanal","schedule":{"kind":"cron","expr":"0 9 * * 1","display":"toda segunda 09:00"},"schedule_display":"toda segunda 09:00","enabled":false,"state":"paused","next_run_at":null,"last_run_at":null,"last_status":null},
+ {"id":"j1","name":"Cortes do dia","schedule":{"kind":"cron","expr":"0 9 * * *","display":"todo dia 09:00"},"schedule_display":"todo dia 09:00","enabled":true,"state":"scheduled","next_run_at":"2026-12-17T09:00:00-03:00","last_run_at":"2026-12-16T09:00:02-03:00","last_status":"ok"}
+]}
