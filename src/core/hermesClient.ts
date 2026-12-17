@@ -1,0 +1,131 @@
+import { parseSse } from "./sse";
+import { HermesError, type ApiConfig, type ChatMessage, type RunEvent } from "./types";
+
+const TERMINAL = new Set(["run.completed", "run.failed", "run.cancelled", "run.interrupted"]);
+const IMAGE_MARKER = /\n*\[Image attached at: [^\]]*\](?:\n\[[a-z _-]+\])?/g;
+
+export type RunStatus = { status: string; output?: string; error?: string };
+
+export type HermesClient = ReturnType<typeof createHermesClient>;
+
+export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fetch) {
+  const base = cfg.baseUrl.replace(/\/+$/, "");
+
+  async function request(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${cfg.apiKey}`);
+    if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    let res: Response;
+    try {
+      res = await fetchImpl(base + path, { ...init, headers });
+    } catch (e) {
+      throw new HermesError("network", e instanceof Error ? e.message : String(e));
+    }
+    if (res.ok) return res;
+    const status = res.status;
+    const kind = status === 401 || status === 403 ? "auth" : status === 404 ? "not_found" : status >= 500 ? "server" : "bad_request";
+    let message = `HTTP ${status}`;
+    try {
+      const body = await res.json();
+      message = body?.error?.message ?? body?.error ?? message;
+    } catch { /* not json */ }
+    throw new HermesError(kind, String(message), status);
+  }
+
+  const getJson = async (path: string) => (await request(path)).json();
+  const postJson = async (path: string, body: unknown) =>
+    (await request(path, { method: "POST", body: JSON.stringify(body) })).json();
+
+  async function findSessionByTitle(title: string): Promise<string | null> {
+    const body = await getJson(`/api/sessions?title=${encodeURIComponent(title)}`);
+    const hit = (body.data ?? []).find((s: { title?: string }) => s.title === title);
+    return hit ? String(hit.id) : null;
+  }
+
+  async function createSession(title: string): Promise<string> {
+    const body = await postJson("/api/sessions", { title, source: "api_server" });
+    return String(body.session.id);
+  }
+
+  async function ensureSession(title: string): Promise<string> {
+    return (await findSessionByTitle(title)) ?? (await createSession(title));
+  }
+
+  async function getMessages(sessionId: string): Promise<ChatMessage[]> {
+    const body = await getJson(`/api/sessions/${encodeURIComponent(sessionId)}/messages`);
+    const rows: any[] = body.data ?? [];
+    return rows
+      .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+      .map((m): ChatMessage => {
+        const hadImage = IMAGE_MARKER.test(m.content);
+        IMAGE_MARKER.lastIndex = 0;
+        const text = m.content.replace(IMAGE_MARKER, "").trim();
+        return {
+          id: String(m.id),
+          role: m.role,
+          text: hadImage ? `${text}\n📷 Foto`.trim() : text,
+          images: [],
+          at: Math.round(Number(m.timestamp) * 1000),
+        };
+      })
+      .sort((a, b) => a.at - b.at || Number(a.id) - Number(b.id));
+  }
+
+  async function startRun(sessionId: string, text: string, images: string[]): Promise<string> {
+    const input = images.length
+      ? [{ role: "user", content: [
+          ...(text ? [{ type: "text", text }] : []),
+          ...images.map((url) => ({ type: "image_url", image_url: { url } })),
+        ] }]
+      : text;
+    const body = await postJson("/v1/runs", { session_id: sessionId, input });
+    return String(body.run_id);
+  }
+
+  async function streamRun(runId: string, lastSeq: number, onEvent: (e: RunEvent) => void, signal?: AbortSignal): Promise<void> {
+    const res = await request(`/v1/runs/${encodeURIComponent(runId)}/events?last_seq=${lastSeq}`, { signal });
+    if (!res.body) return;
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let carry = "";
+    try {
+      for (;;) {
+        let chunk: ReadableStreamReadResult<string>;
+        try {
+          chunk = await reader.read();
+        } catch (e) {
+          if (signal?.aborted) return;
+          throw new HermesError("network", e instanceof Error ? e.message : String(e));
+        }
+        if (chunk.done) return;
+        const r = parseSse(chunk.value, carry);
+        carry = r.carry;
+        for (const ev of r.events) {
+          onEvent(ev);
+          if (TERMINAL.has(ev.event)) return;
+        }
+      }
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+  }
+
+  async function getRun(runId: string): Promise<RunStatus> {
+    const b = await getJson(`/v1/runs/${encodeURIComponent(runId)}`);
+    return { status: String(b.status), output: b.output ?? undefined, error: b.error ?? undefined };
+  }
+
+  async function approve(runId: string, choice: string, requestId?: string): Promise<void> {
+    await postJson(`/v1/runs/${encodeURIComponent(runId)}/approval`, requestId ? { choice, request_id: requestId } : { choice });
+  }
+
+  async function stopRun(runId: string): Promise<void> {
+    await postJson(`/v1/runs/${encodeURIComponent(runId)}/stop`, {});
+  }
+
+  async function listModels(): Promise<string[]> {
+    const b = await getJson("/v1/models");
+    return (b.data ?? []).map((m: { id: string }) => m.id);
+  }
+
+  return { findSessionByTitle, createSession, ensureSession, getMessages, startRun, streamRun, getRun, approve, stopRun, listModels };
+}

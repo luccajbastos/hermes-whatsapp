@@ -1,0 +1,20 @@
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  images: string[];
+  at: number; // epoch ms
+};
+
+export type RunEvent = { seq: number; event: string; data: Record<string, unknown> };
+
+export type ApiConfig = { baseUrl: string; apiKey: string };
+
+export type HermesErrorKind = "auth" | "network" | "server" | "not_found" | "bad_request";
+
+export class HermesError extends Error {
+  constructor(public kind: HermesErrorKind, message: string, public status?: number) {
+    super(message);
+    this.name = "HermesError";
+  }
+}

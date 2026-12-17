@@ -1,0 +1,125 @@
+import { readFileSync } from "node:fs";
+import { createHermesClient } from "../../src/core/hermesClient";
+import { HermesError } from "../../src/core/types";
+
+const fx = (n: string) => readFileSync(new URL(`../fixtures/${n}`, import.meta.url), "utf8");
+const BASE = "https://x/p/clipador";
+
+type Call = { url: string; init: RequestInit };
+function fakeFetch(routes: Record<string, () => Response | Promise<Response>>) {
+  const calls: Call[] = [];
+  const impl = async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, init });
+    const key = `${init.method ?? "GET"} ${url.replace(BASE, "")}`;
+    const h = routes[key];
+    if (!h) throw new Error(`unexpected ${key}`);
+    return h();
+  };
+  return { impl: impl as unknown as typeof fetch, calls };
+}
+const json = (body: string | object, status = 200) =>
+  new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+test("every call sends the bearer key and the profile prefix", async () => {
+  const f = fakeFetch({ "GET /api/sessions?title=Canal%20WhatsApp": () => json(fx("session-find.json")) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  await c.findSessionByTitle("Canal WhatsApp");
+  expect(f.calls[0].url.startsWith(BASE + "/")).toBe(true);
+  expect(new Headers(f.calls[0].init.headers).get("Authorization")).toBe("Bearer k");
+});
+
+test("ensureSession reuses an existing session with that title", async () => {
+  const f = fakeFetch({ "GET /api/sessions?title=Canal%20WhatsApp": () => json(fx("session-find.json")) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  expect(await c.ensureSession("Canal WhatsApp")).toBe("api_1797466521_8019f8b8");
+  expect(f.calls.filter((x) => x.init.method === "POST")).toHaveLength(0);
+});
+
+test("ensureSession creates the session when none has that title", async () => {
+  const f = fakeFetch({
+    "GET /api/sessions?title=Canal%20WhatsApp": () => json(fx("session-find-empty.json")),
+    "POST /api/sessions": () => json(fx("session-create.json"), 201),
+  });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  expect(await c.ensureSession("Canal WhatsApp")).toBe("api_1797466521_8019f8b8");
+  expect(JSON.parse(String(f.calls[1].init.body))).toEqual({ title: "Canal WhatsApp", source: "api_server" });
+});
+
+test("getMessages keeps only visible user/assistant text, in order, and marks images", async () => {
+  const f = fakeFetch({ "GET /api/sessions/S/messages": () => json(fx("session-messages.json")) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  const msgs = await c.getMessages("S");
+  expect(msgs.map((m) => [m.role, m.text])).toEqual([
+    ["user", "Teste de integração do canal WhatsApp: responda só 'ok'."],
+    ["assistant", "ok"],
+    ["user", "Qual a cor desta imagem? Responda numa palavra.\n📷 Foto"],
+    ["assistant", "Vermelha"],
+    ["user", "Teste de integração: use a ferramenta de terminal para rodar o comando date e me diga só a data."],
+    ["assistant", "16/12/2026"],
+  ]);
+  expect(msgs[0].id).toBe("26989");
+  expect(msgs[0].at).toBe(Math.round(1797466521.498466 * 1000));
+});
+
+test("startRun with text sends session_id and input string", async () => {
+  const f = fakeFetch({ "POST /v1/runs": () => json(fx("run-accepted.json"), 202) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  expect(await c.startRun("S", "oi", [])).toBe("run_a075562259074571bfeafa3b7f7c24b4");
+  expect(JSON.parse(String(f.calls[0].init.body))).toEqual({ session_id: "S", input: "oi" });
+});
+
+test("startRun with an image sends a user message with image_url parts", async () => {
+  const f = fakeFetch({ "POST /v1/runs": () => json(fx("run-accepted.json"), 202) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  await c.startRun("S", "veja", ["data:image/png;base64,AAA"]);
+  expect(JSON.parse(String(f.calls[0].init.body)).input).toEqual([
+    { role: "user", content: [
+      { type: "text", text: "veja" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AAA" } },
+    ] },
+  ]);
+});
+
+test("streamRun delivers events from last_seq and resolves on the terminal event", async () => {
+  const f = fakeFetch({ "GET /v1/runs/R/events?last_seq=-1": () => new Response(fx("run-tool-events.sse")) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  const seen: string[] = [];
+  await c.streamRun("R", -1, (e) => seen.push(e.event));
+  expect(seen[0]).toBe("tool.started");
+  expect(seen.at(-1)).toBe("run.completed");
+});
+
+test("approve and stopRun post to the run control endpoints", async () => {
+  const f = fakeFetch({
+    "POST /v1/runs/R/approval": () => json({ ok: true }),
+    "POST /v1/runs/R/stop": () => json({ ok: true }),
+  });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  await c.approve("R", "deny", "req_1");
+  await c.stopRun("R");
+  expect(JSON.parse(String(f.calls[0].init.body))).toEqual({ choice: "deny", request_id: "req_1" });
+});
+
+test("401 becomes a HermesError of kind auth", async () => {
+  const f = fakeFetch({ "GET /v1/models": () => json(fx("unauth.json"), 401) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "bad" }, f.impl);
+  await expect(c.listModels()).rejects.toMatchObject({ kind: "auth", status: 401 });
+});
+
+test("a rejected fetch becomes a HermesError of kind network", async () => {
+  const impl = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, impl);
+  const err = await c.listModels().catch((e) => e);
+  expect(err).toBeInstanceOf(HermesError);
+  expect(err.kind).toBe("network");
+});
+
+test("5xx becomes kind server and 404 kind not_found", async () => {
+  const f = fakeFetch({
+    "GET /v1/models": () => json({ error: "x" }, 502),
+    "GET /v1/runs/R": () => json({ error: "x" }, 404),
+  });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  await expect(c.listModels()).rejects.toMatchObject({ kind: "server", status: 502 });
+  await expect(c.getRun("R")).rejects.toMatchObject({ kind: "not_found" });
+});
