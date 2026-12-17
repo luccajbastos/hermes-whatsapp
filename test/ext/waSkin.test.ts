@@ -13,7 +13,8 @@ function mountWa(state: Partial<ViewState>) {
   const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null, ...state } as ViewState;
   const conv = { state: () => s, subscribe: () => () => {}, refresh: async () => {}, send: async () => {}, resume: async () => {}, answerApproval: async () => {}, stop: async () => {} } as Conversation;
   const host = document.createElement("div");
-  host.id = "hwa-panel";
+  host.id = "hwa-panel-x";
+  host.className = "hwa-panel";
   document.body.append(host);
   mountChatView(host, conv, { agentName: "Clipador", theme: "dark" }, waSkin);
   return host;
@@ -38,7 +39,7 @@ test("the chat is drawn with WhatsApp's own classes (column, header, bubbles, te
 test("the injected stylesheet only targets our panel (never WhatsApp's own elements)", () => {
   const selectors = waSkin.css.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map((r) => r.split("{")[0].trim()).filter(Boolean);
   expect(selectors.length).toBeGreaterThan(0);
-  for (const sel of selectors) for (const part of sel.split(",")) expect(part.trim().startsWith("#hwa-panel")).toBe(true);
+  for (const sel of selectors) for (const part of sel.split(",")) expect(part.trim().startsWith(".hwa-panel")).toBe(true);
 });
 
 test("no id that WhatsApp or our own chat detection uses (#main, #side) is created", () => {

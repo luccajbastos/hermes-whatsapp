@@ -11,6 +11,10 @@ export type InjectorDeps = {
   conversation: Conversation;
   agentName: string;
   avatarUrl?: string;
+  /** stable id from the options; several agents each get their own injector */
+  agentId: string;
+  /** position among the agent contacts (settings order) */
+  order: number;
   onVisibility(visible: boolean): void;
   /** called each time the panel is shown (e.g. to copy WhatsApp's current wallpaper) */
   onShow?(panel: HTMLElement): void;
@@ -19,15 +23,15 @@ export type InjectorDeps = {
 // The contact row uses WhatsApp's own chat-list classes (waClasses.ts); this only adds what a
 // real row gets from WhatsApp's state (selected background, unread badge) plus the "IA" tag.
 const CONTACT_CSS = `
-#hwa-contact { position: relative; }
-#hwa-contact.hwa-open > div { background-color: rgba(134, 150, 160, .18); }
-#hwa-contact .hwa-avatar { width: 49px; height: 49px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; overflow: hidden; background: #25a18e; flex: none; }
-#hwa-contact .hwa-avatar img { width: 100%; height: 100%; object-fit: cover; }
-#hwa-contact .hwa-name { flex: 0 1 auto; }
-#hwa-contact .hwa-tag { flex: none; margin-left: 6px; font-size: 10px; line-height: 14px; color: #fff; background: #8696a0; border-radius: 4px; padding: 0 4px; }
-#hwa-contact .hwa-unread { flex: none; min-width: 20px; height: 20px; border-radius: 10px; background: #25d366; color: #111b21; font-size: 12px; font-weight: 600; display: grid; place-items: center; padding: 0 5px; box-sizing: border-box; margin-left: 6px; }
-#hwa-contact .hwa-unread[hidden] { display: none; }
-#hwa-contact.hwa-has-unread .hwa-time { color: #25d366; }
+.hwa-contact { position: relative; }
+.hwa-contact.hwa-open > div { background-color: rgba(134, 150, 160, .18); }
+.hwa-contact .hwa-avatar { width: 49px; height: 49px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; overflow: hidden; background: #25a18e; flex: none; }
+.hwa-contact .hwa-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.hwa-contact .hwa-name { flex: 0 1 auto; }
+.hwa-contact .hwa-tag { flex: none; margin-left: 6px; font-size: 10px; line-height: 14px; color: #fff; background: #8696a0; border-radius: 4px; padding: 0 4px; }
+.hwa-contact .hwa-unread { flex: none; min-width: 20px; height: 20px; border-radius: 10px; background: #25d366; color: #111b21; font-size: 12px; font-weight: 600; display: grid; place-items: center; padding: 0 5px; box-sizing: border-box; margin-left: 6px; }
+.hwa-contact .hwa-unread[hidden] { display: none; }
+.hwa-contact.hwa-has-unread .hwa-time { color: #25d366; }
 `;
 
 const TAKEOVER = "hwa:takeover";
@@ -56,10 +60,10 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   let theme = detectTheme(doc);
   let stopped = false;
   // An orphaned copy (extension reloaded without reloading the tab) would fight this one: stop it.
-  doc.dispatchEvent(new CustomEvent(TAKEOVER));
+  doc.dispatchEvent(new CustomEvent(TAKEOVER, { detail: deps.agentId }));
 
   const ensureContactStyle = () => {
-    if (doc.getElementById("hwa-contact-style")) return;
+    if (doc.getElementById("hwa-contact-style")) return; // shared by every agent
     const style = doc.createElement("style");
     style.id = "hwa-contact-style";
     style.textContent = CONTACT_CSS;
@@ -76,7 +80,10 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   const makeContact = () => {
     ensureContactStyle();
     const host = doc.createElement("div");
-    host.id = "hwa-contact";
+    host.id = `hwa-contact-${deps.agentId}`;
+    host.className = "hwa-contact";
+    host.dataset.hwaAgent = deps.agentId;
+    host.dataset.hwaOrder = String(deps.order);
     const frame = mk("div", WA.cellFrame);
     const avatarCol = mk("div", "x78zum5");
     const avatarSlot = mk("div", WA.cellAvatarCol);
@@ -135,7 +142,8 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     view?.destroy();
     view = null;
     panel = doc.createElement("div");
-    panel.id = "hwa-panel";
+    panel.id = `hwa-panel-${deps.agentId}`;
+    panel.className = "hwa-panel";
     panel.style.cssText = "position:fixed;z-index:1000;";
     for (const t of SWALLOW) panel.addEventListener(t, swallow);
     doc.body.append(panel);
@@ -176,19 +184,35 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   // On window, capture phase: runs before any WhatsApp handler, which could stop the event first.
   const onListPress = (e: Event) => {
     const t = e.target as Element | null;
-    if (t?.closest?.("#hwa-contact")) {
+    const row = t?.closest?.(".hwa-contact");
+    if (row === contact && contact) {
       e.stopPropagation(); // WhatsApp must not treat it as a click on its own list
       if (e.type === "click") show();
       return;
     }
+    if (row) { if (open) hide(); return; } // another agent's contact
     if (open && t?.closest?.("#pane-side")) hide();
   };
   const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && open) hide(); };
 
+  const orderOf = (el: Element | null) => (el?.classList.contains("hwa-contact") ? Number((el as HTMLElement).dataset.hwaOrder) : NaN);
+  /** Contacts sit right above the chat list, in settings order. */
+  const inPlace = (pane: Element) => {
+    if (!contact?.isConnected || contact.parentElement !== pane.parentElement) return false;
+    const next = contact.nextElementSibling;
+    const prev = contact.previousElementSibling;
+    return (next === pane || orderOf(next) > deps.order) && !(orderOf(prev) > deps.order);
+  };
+  function place(pane: Element) {
+    if (!contact || inPlace(pane)) return;
+    const later = [...(pane.parentElement?.children ?? [])].find((el) => el !== contact && orderOf(el) > deps.order);
+    (later ?? pane).before(contact);
+  }
+
   function attach(a: Anchors) {
     anchors = a;
     if (!contact) contact = makeContact();
-    if (contact.nextElementSibling !== a.sidePane) a.sidePane.before(contact);
+    place(a.sidePane);
     if (open) placePanel();
     renderContact();
   }
@@ -235,7 +259,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
         if ((main && main !== mainAtOpen) || (main && chatName(doc) !== chatAtOpen)) hide();
       }
       const pane = doc.getElementById("pane-side");
-      if (contact?.isConnected && contact.nextElementSibling === pane && anchors?.sidePane === pane) return; // cheap common case
+      if (pane && inPlace(pane) && anchors?.sidePane === pane) return; // cheap common case
       if (!pane) {
         // WhatsApp is showing another screen (Status, Channels, …): step aside without counting.
         if (contact?.isConnected || panel) detach();
@@ -268,7 +292,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   win.addEventListener("mousedown", onListPress, true);
   win.addEventListener("click", onListPress, true);
   win.addEventListener("resize", onWinResize);
-  const onTakeover = () => api.stop();
+  const onTakeover = (e: Event) => { if ((e as CustomEvent<string>).detail === deps.agentId) api.stop(); };
   doc.addEventListener(TAKEOVER, onTakeover);
 
   const api: Injector = {
@@ -300,7 +324,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
       resizeObs?.disconnect();
       detach();
       contact = null;
-      doc.getElementById("hwa-contact-style")?.remove();
+      if (!doc.querySelector(".hwa-contact")) doc.getElementById("hwa-contact-style")?.remove();
     },
   };
   return api;

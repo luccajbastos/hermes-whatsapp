@@ -47,6 +47,8 @@ async function main() {
       mount: (root, conv, o) => mountChatView(root, conv, o, waSkin),
       conversation,
       agentName: agent.name,
+      agentId: first.id,
+      order: 0,
       avatarUrl: agent.avatarUrl,
       onVisibility: (v) => conversation.setVisible(v),
       onShow: (panel) => syncWallpaper(document, panel),

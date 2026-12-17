@@ -10,7 +10,8 @@ test("keys typed in our panel reach our handler and never WhatsApp's earlier-reg
   window.addEventListener("keydown", wa, true);
 
   const host = document.createElement("div");
-  host.id = "hwa-panel";
+  host.id = "hwa-panel-x";
+  host.className = "hwa-panel";
   document.body.append(host);
   const root = host.attachShadow({ mode: "closed" });
   const ta = document.createElement("textarea");

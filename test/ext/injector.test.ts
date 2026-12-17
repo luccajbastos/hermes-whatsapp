@@ -23,26 +23,28 @@ function fakeConv() {
   return { conv, calls, push: (p: Partial<ViewState>) => { s = { ...s, ...p }; subs.forEach((f) => f(s)); } };
 }
 
-function setup(html = WA) {
-  document.body.innerHTML = html;
+function setup(html: string | null = WA, o: { agentId?: string; order?: number; agentName?: string } = {}) {
+  if (html !== null) document.body.innerHTML = html;
   const mounts: unknown[] = [];
   const vis: boolean[] = [];
   const f = fakeConv();
   const inj = startInjector(document, {
     mount: ((root: ShadowRoot) => { mounts.push(root); return { setTheme() {}, focus() {}, destroy() {} }; }) as any,
     conversation: f.conv,
-    agentName: "Clipador",
+    agentName: o.agentName ?? "Clipador",
+    agentId: o.agentId ?? "a",
+    order: o.order ?? 0,
     onVisibility: (v) => vis.push(v),
 
   });
-  current = inj;
+  current.push(inj);
   return { ...f, inj, mounts, vis };
 }
-const contact = () => document.getElementById("hwa-contact") as HTMLElement;
-const panel = () => document.getElementById("hwa-panel") as HTMLElement | null;
+const contact = (id = "a") => document.getElementById("hwa-contact-" + id) as HTMLElement;
+const panel = (id = "a") => document.getElementById("hwa-panel-" + id) as HTMLElement | null;
 
-let current: { stop(): void } | null = null;
-afterEach(() => { current?.stop(); current = null; document.body.innerHTML = ""; vi.restoreAllMocks(); });
+let current: { stop(): void }[] = [];
+afterEach(() => { current.forEach((i) => i.stop()); current = []; document.body.innerHTML = ""; vi.restoreAllMocks(); });
 
 test("anchors are found in the WhatsApp layout", () => {
   document.body.innerHTML = WA;
@@ -125,9 +127,9 @@ test("stop() removes everything it inserted", () => {
 test("a second injector (extension reloaded) takes over: the old one stops, no duplicate contact", async () => {
   const first = setup();
   const f2 = fakeConv();
-  const second = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f2.conv, agentName: "Clipador", onVisibility: () => {} });
+  const second = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f2.conv, agentName: "Clipador", agentId: "a", order: 0, onVisibility: () => {} });
   await flush();
-  expect(document.querySelectorAll("#hwa-contact")).toHaveLength(1);
+  expect(document.querySelectorAll(".hwa-contact")).toHaveLength(1);
   first.push({ messages: [m("9", "assistant", "velho")] });
   expect(contact().querySelector(".hwa-preview-text")!.textContent).toBe("");
   second.stop();
@@ -136,9 +138,9 @@ test("a second injector (extension reloaded) takes over: the old one stops, no d
 test("if something keeps removing the contact, the injector gives up instead of looping", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   setup();
-  const fighter = new MutationObserver(() => document.getElementById("hwa-contact")?.remove());
+  const fighter = new MutationObserver(() => document.querySelector(".hwa-contact")?.remove());
   fighter.observe(document.body, { childList: true, subtree: true });
-  document.getElementById("hwa-contact")?.remove(); // first removal starts the fight
+  document.querySelector(".hwa-contact")?.remove(); // first removal starts the fight
   for (let i = 0; i < 200; i++) await flush();
   fighter.disconnect();
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("desisti"));
@@ -188,7 +190,7 @@ test("I7: a real chat opened by other means (#main appears/changes) hides the pa
 test("panel and contact are plain DOM so WhatsApp's stylesheet paints them (ruling: replaces I5 closed shadow)", () => {
   document.body.innerHTML = WA;
   const f = fakeConv();
-  current = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "Clipador", onVisibility: () => {} });
+  current.push(startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "Clipador", agentId: "a", order: 0, onVisibility: () => {} }));
   contact().click();
   expect(contact().shadowRoot).toBeNull();
   expect(panel()!.shadowRoot).toBeNull();
@@ -199,8 +201,8 @@ test("routeEvent hands shielded events to the open panel's view only", () => {
   document.body.innerHTML = WA;
   const handled: string[] = [];
   const f = fakeConv();
-  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent: (e: Event) => handled.push(e.type) })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {} });
-  current = inj;
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent: (e: Event) => handled.push(e.type) })) as any, conversation: f.conv, agentName: "C", agentId: "a", order: 0, onVisibility: () => {} });
+  current.push(inj);
   inj.routeEvent(new KeyboardEvent("keydown"));
   expect(handled).toEqual([]);
   contact().click();
@@ -212,8 +214,8 @@ test("forward 'send' opens the panel and sends the quoted message; 'comment' ope
   document.body.innerHTML = WA;
   const quotes: unknown[] = [];
   const f = fakeConv();
-  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, setQuote: (q: unknown) => quotes.push(q) })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {} });
-  current = inj;
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, setQuote: (q: unknown) => quotes.push(q) })) as any, conversation: f.conv, agentName: "C", agentId: "a", order: 0, onVisibility: () => {} });
+  current.push(inj);
   const m = { author: "Ana", when: "x", chat: "Ana", text: "Viu?" };
   inj.forward(m, "comment");
   expect(panel()!.hidden).toBe(false);
@@ -244,7 +246,7 @@ test("bug: switching chats while #main stays the same element (header changes) h
   main.innerHTML = '<header><span dir="auto" title="Maria">Maria</span></header>';
   document.querySelector(".main-col")!.append(main);
   const f = fakeConv();
-  current = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {} });
+  current.push(startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "C", agentId: "a", order: 0, onVisibility: () => {} }));
   contact().click();
   await flush();
   expect(panel()!.hidden).toBe(false);
@@ -257,8 +259,8 @@ test("bug: switching chats while #main stays the same element (header changes) h
 test("bug: Esc typed inside the panel (routed by the key shield) closes it", () => {
   document.body.innerHTML = WA;
   const f = fakeConv();
-  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent() {} })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {} });
-  current = inj;
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent() {} })) as any, conversation: f.conv, agentName: "C", agentId: "a", order: 0, onVisibility: () => {} });
+  current.push(inj);
   contact().click();
   inj.routeEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   expect(panel()!.hidden).toBe(true);
@@ -284,4 +286,51 @@ test("a pointerdown alone on another chat closes the panel (WhatsApp may cancel 
   contact().click();
   document.querySelector(".chat-a")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
   expect(panel()!.hidden).toBe(true);
+});
+
+const shown = (el: HTMLElement | null) => !!el && el.style.display !== "none" && !el.hidden;
+
+test("two agents get two contacts above the chat list, in settings order (whoever starts first)", () => {
+  setup(WA, { agentId: "b", order: 1, agentName: "Bravo" });
+  setup(null, { agentId: "a", order: 0, agentName: "Alfa" });
+  const ids = [...document.querySelectorAll(".hwa-contact")].map((e) => e.id);
+  expect(ids).toEqual(["hwa-contact-a", "hwa-contact-b"]);
+  expect(contact("b").nextElementSibling!.id).toBe("pane-side");
+});
+
+test("after WhatsApp re-renders the list, contacts come back in order", async () => {
+  setup(WA, { agentId: "a", order: 0 });
+  setup(null, { agentId: "b", order: 1 });
+  const pane = document.getElementById("pane-side")!;
+  const parent = pane.parentElement!;
+  contact("a").remove();
+  contact("b").remove();
+  const fresh = pane.cloneNode(true) as HTMLElement;
+  pane.remove();
+  parent.append(fresh);
+  await flush();
+  await flush();
+  expect([...parent.children].map((e) => e.id).filter(Boolean)).toEqual(["hwa-contact-a", "hwa-contact-b", "pane-side"]);
+});
+
+test("opening agent B closes agent A's panel", async () => {
+  const a = setup(WA, { agentId: "a", order: 0 });
+  const b = setup(null, { agentId: "b", order: 1 });
+  contact("a").click();
+  expect(shown(panel("a"))).toBe(true);
+  contact("b").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+  contact("b").click();
+  expect(shown(panel("a"))).toBe(false);
+  expect(shown(panel("b"))).toBe(true);
+  expect(a.vis.at(-1)).toBe(false);
+  expect(b.vis.at(-1)).toBe(true);
+});
+
+test("a takeover for agent A leaves agent B running", () => {
+  setup(WA, { agentId: "a", order: 0 });
+  setup(null, { agentId: "b", order: 1 });
+  setup(null, { agentId: "a", order: 0 }); // a fresh copy of A (extension reloaded) takes over the old A
+  expect(document.querySelectorAll("#hwa-contact-a")).toHaveLength(1);
+  expect(contact("b")).not.toBeNull();
+  expect(document.querySelectorAll(".hwa-contact")).toHaveLength(2);
 });

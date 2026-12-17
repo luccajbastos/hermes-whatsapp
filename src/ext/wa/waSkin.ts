@@ -23,7 +23,7 @@ const STOP_SVG = `<svg viewBox="0 0 24 24" height="22" width="22"><rect x="6" y=
 
 const icon = (b: HTMLButtonElement, svg: string) => { b.textContent = ""; b.insertAdjacentHTML("beforeend", svg); };
 
-const P = "#hwa-panel";
+const P = ".hwa-panel";
 const CSS = `
 ${P} [hidden] { display: none !important; }
 ${P} .hwa-app { height: 100%; position: relative; }

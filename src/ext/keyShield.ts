@@ -4,11 +4,11 @@
 // our panel are handed to our view and stopped there. Default actions are NOT prevented, so the
 // browser still types, deletes and inserts newlines.
 
-const PANEL_ID = "hwa-panel";
+const PANEL_CLASS = "hwa-panel"; // one panel per agent
 const EVENTS = ["keydown", "keyup", "keypress", "paste", "copy", "cut", "drop", "dragover", "dragenter"];
 
 export function installKeyShield(win: Window, route: (e: Event) => void) {
-  const fromPanel = (e: Event) => e.composedPath().some((n) => (n as Element).id === PANEL_ID);
+  const fromPanel = (e: Event) => e.composedPath().some((n) => (n as Element).classList?.contains(PANEL_CLASS));
   const onEvent = (e: Event) => {
     if (!fromPanel(e)) return;
     e.stopImmediatePropagation();
