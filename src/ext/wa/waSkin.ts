@@ -19,6 +19,7 @@ const hhmm = (ms: number) => { const d = new Date(ms); return `${pad(d.getHours(
 const TAIL_IN_SVG = `<svg viewBox="0 0 8 13" height="13" width="8" preserveAspectRatio="xMidYMid meet"><path fill="currentColor" d="M1.533,2.568L8,11.193V0L2.812,0C1.042,0,0.474,1.156,1.533,2.568z"></path></svg>`;
 const SEND_SVG = `<svg viewBox="0 0 24 24" height="24" width="24"><path fill="currentColor" d="M1.101 21.757 23.8 12.028 1.101 2.3l.011 7.912 13.623 1.816-13.623 1.817-.011 7.912z"></path></svg>`;
 const ATTACH_SVG = `<svg viewBox="0 0 24 24" height="24" width="24"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"></path></svg>`;
+const MIC_SVG = `<svg viewBox="0 0 24 24" height="24" width="24"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"></rect><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"></path></svg>`;
 const STOP_SVG = `<svg viewBox="0 0 24 24" height="22" width="22"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"></rect></svg>`;
 
 const icon = (b: HTMLButtonElement, svg: string) => { b.textContent = ""; b.insertAdjacentHTML("beforeend", svg); };
@@ -97,8 +98,9 @@ export const waSkin: ChatSkin = {
     icon(p.attach, ATTACH_SVG);
     icon(p.stopBtn, STOP_SVG);
     icon(p.sendBtn, SEND_SVG);
+    icon(p.micBtn, MIC_SVG);
     const right = el("div", WA.composeButtonSlot);
-    right.append(p.stopBtn, p.sendBtn);
+    right.append(p.recBox, p.stopBtn, p.micBtn, p.sendBtn);
     pill.append(p.attach, p.file, inputWrap, right);
     box.append(pill);
     footerRow.append(box);

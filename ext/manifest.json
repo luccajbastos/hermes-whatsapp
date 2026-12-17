@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hermes no WhatsApp",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Mostra um agente do Hermes como um contato no WhatsApp Web.",
   "permissions": [
     "storage",

@@ -1,5 +1,6 @@
 import { mountChatView, type ChatSkin } from "../../src/ui/chatView";
 import type { Conversation, ViewState } from "../../src/core/conversation";
+import type { Dictation, DictationHandlers } from "../../src/ui/dictation";
 
 const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null };
 
@@ -17,7 +18,14 @@ function fakeConv(initial: Partial<ViewState> = {}) {
 }
 
 let skin: ChatSkin | undefined;
-function mount(initial: Partial<ViewState> = {}, extra: { onHeaderClick?: () => void } = {}) {
+function fakeDictation() {
+  const calls: string[] = [];
+  let h: DictationHandlers | null = null;
+  const d: Dictation = { start: (x) => { calls.push("start"); h = x; }, stop: () => calls.push("stop"), cancel: () => calls.push("cancel") };
+  return { d, calls, say: (t: string) => h!.onText(t), end: (e?: string) => h!.onEnd(e) };
+}
+
+function mount(initial: Partial<ViewState> = {}, extra: { onHeaderClick?: () => void; dictation?: () => Dictation | null } = {}) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = host.attachShadow({ mode: "open" });
@@ -31,6 +39,104 @@ function mount(initial: Partial<ViewState> = {}, extra: { onHeaderClick?: () => 
 export function chatViewContract(name: string, s: ChatSkin | undefined) {
   describe(name, () => {
     beforeEach(() => { skin = s; });
+
+    describe("dictation", () => {
+      const q = (root: ShadowRoot, sel: string) => root.querySelector(sel) as HTMLElement;
+      const shown = (e: HTMLElement | null) => !!e && !e.hidden && !e.closest("[hidden]");
+      const setup = (text = "") => {
+        const fd = fakeDictation();
+        const m = mount({}, { dictation: () => fd.d });
+        const ta = m.root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
+        if (text) { ta.value = text; ta.dispatchEvent(new Event("input")); }
+        return { ...m, fd, ta, mic: q(m.root, ".hwa-mic"), send: q(m.root, ".hwa-send") };
+      };
+
+      test("an empty box shows the mic instead of send; typing swaps them back", () => {
+        const { mic, send, ta } = setup();
+        expect(shown(mic)).toBe(true);
+        expect(shown(send)).toBe(false);
+        ta.value = "a";
+        ta.dispatchEvent(new Event("input"));
+        expect(shown(mic)).toBe(false);
+        expect(shown(send)).toBe(true);
+      });
+
+      test("without speech recognition there is no mic and send stays", () => {
+        const { root } = mount({}, { dictation: () => null });
+        expect(shown(q(root, ".hwa-mic"))).toBe(false);
+        expect(shown(q(root, ".hwa-send"))).toBe(true);
+      });
+
+      test("the mic starts once; clicking it again stops", () => {
+        const { root, mic, fd } = setup();
+        mic.click();
+        expect(fd.calls).toEqual(["start"]);
+        expect(mic.classList.contains("hwa-recording")).toBe(true);
+        expect(shown(q(root, ".hwa-rec"))).toBe(true);
+        expect(q(root, ".hwa-rec-time").textContent).toBe("0:00");
+        mic.click();
+        expect(fd.calls).toEqual(["start", "stop"]);
+      });
+
+      test("dictated text goes after what was typed and stays when it ends", () => {
+        const { root, mic, send, fd, ta } = setup();
+        ta.value = "veja";
+        mic.click();
+        fd.say("isso aqui");
+        expect(ta.value).toBe("veja isso aqui");
+        fd.end();
+        expect(mic.classList.contains("hwa-recording")).toBe(false);
+        expect(shown(q(root, ".hwa-rec"))).toBe(false);
+        expect(ta.value).toBe("veja isso aqui");
+        expect(shown(send)).toBe(true);
+      });
+
+      test("cancel puts the box back as it was", () => {
+        const { root, mic, fd, ta } = setup();
+        ta.value = "veja";
+        mic.click();
+        fd.say("isso aqui");
+        (q(root, ".hwa-rec-cancel") as HTMLButtonElement).click();
+        expect(fd.calls).toEqual(["start", "cancel"]);
+        expect(ta.value).toBe("veja");
+        expect(shown(q(root, ".hwa-rec"))).toBe(false);
+      });
+
+      test("an error shows above the box and clears when dictating again", () => {
+        const { root, mic, fd } = setup();
+        mic.click();
+        fd.end("Sem permissão para usar o microfone.");
+        expect(q(root, ".hwa-rec-error")?.textContent).toBe("Sem permissão para usar o microfone.");
+        mic.click();
+        expect(q(root, ".hwa-rec-error")).toBeNull();
+      });
+
+      test("sending clears a dictation error", () => {
+        const { root, mic, fd, ta } = setup();
+        mic.click();
+        fd.end("Não ouvi nada. Tente de novo.");
+        ta.value = "oi";
+        ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+        expect(q(root, ".hwa-rec-error")).toBeNull();
+      });
+
+      test("the timer counts seconds while recording", () => {
+        vi.useFakeTimers();
+        try {
+          const { root, mic } = setup();
+          mic.click();
+          vi.advanceTimersByTime(3000);
+          expect(q(root, ".hwa-rec-time").textContent).toBe("0:03");
+        } finally { vi.useRealTimers(); }
+      });
+
+      test("closing the view while recording cancels the dictation", () => {
+        const { mic, fd, view } = setup();
+        mic.click();
+        view.destroy();
+        expect(fd.calls).toEqual(["start", "cancel"]);
+      });
+    });
 
     test("clicking the header name or avatar calls onHeaderClick", () => {
       let n = 0;

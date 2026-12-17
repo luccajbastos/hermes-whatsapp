@@ -2,11 +2,14 @@ import type { Conversation, ViewState } from "../core/conversation";
 import type { ChatMessage } from "../core/types";
 import { makeAvatar } from "./avatar";
 import { renderMarkdown } from "./markdown";
+import { browserDictation, type Dictation } from "./dictation";
 import { CHAT_CSS } from "./styles";
 import { formatForward, type ForwardedMessage } from "../ext/wa/messages";
 
 export type Theme = "light" | "dark";
-export type ChatViewOptions = { agentName: string; avatarUrl?: string; theme: Theme; headerActions?: HTMLElement[]; color?: string; onHeaderClick?: () => void };
+export type ChatViewOptions = { agentName: string; avatarUrl?: string; theme: Theme; headerActions?: HTMLElement[]; color?: string; onHeaderClick?: () => void;
+  /** Voice dictation into the composer; default: the browser's speech recognition (null hides the mic) */
+  dictation?: () => Dictation | null };
 
 const CHOICE_LABELS: Record<string, string> = {
   once: "Aprovar uma vez",
@@ -46,6 +49,16 @@ const ACTIVITY_CSS = `
 @media (prefers-reduced-motion: reduce) { .hwa-dots > span { animation: none; opacity: .6; } }
 `;
 
+const DICTATION_CSS = `
+.hwa-btn[hidden], .hwa-rec[hidden] { display: none !important; }
+.hwa-rec { display: flex; align-items: center; gap: 6px; }
+.hwa-rec-time { font-variant-numeric: tabular-nums; font-size: 14px; }
+.hwa-rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; animation: hwa-rec-blink 1s infinite; }
+.hwa-mic.hwa-recording { color: #e5484d !important; opacity: 1 !important; }
+@keyframes hwa-rec-blink { 50% { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .hwa-rec-dot { animation: none; } }
+`;
+
 export async function readImage(file: Blob): Promise<string> {
   const raw = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
@@ -75,6 +88,8 @@ export type SkinParts = {
   avatar: HTMLElement; name: HTMLElement; sub: HTMLElement; actions: HTMLElement[];
   errorSlot: HTMLElement; quoteBox: HTMLElement; preview: HTMLElement;
   attach: HTMLButtonElement; file: HTMLInputElement; input: HTMLTextAreaElement; stopBtn: HTMLButtonElement; sendBtn: HTMLButtonElement;
+  /** dictation: the mic button and, while recording, the cancel button and timer (.hwa-rec) */
+  micBtn: HTMLButtonElement; recBox: HTMLElement;
 };
 
 /**
@@ -100,7 +115,7 @@ export const defaultSkin: ChatSkin = {
     header.append(p.avatar, headerText, ...p.actions);
     const list = el("div", "hwa-list");
     const composer = el("div", "hwa-composer");
-    composer.append(p.attach, p.file, p.input, p.stopBtn, p.sendBtn);
+    composer.append(p.attach, p.file, p.recBox, p.input, p.stopBtn, p.micBtn, p.sendBtn);
     app.append(header, p.errorSlot, list, p.quoteBox, p.preview, composer);
     return { app, scroller: list, rows: list };
   },
@@ -122,10 +137,13 @@ export const defaultSkin: ChatSkin = {
 
 export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation, opts: ChatViewOptions, skin: ChatSkin = defaultSkin) {
   const style = el("style");
-  style.textContent = skin.css + ACTIVITY_CSS;
+  style.textContent = skin.css + ACTIVITY_CSS + DICTATION_CSS;
   const name = el("div", "hwa-name", opts.agentName);
   const sub = el("div", "hwa-sub", "online");
   const errorSlot = el("div");
+  const stateError = el("div");
+  const recError = el("div");
+  errorSlot.append(stateError, recError);
 
   // quoted message being commented (forward with comment)
   const quoteBox = el("div", "hwa-quote");
@@ -135,6 +153,7 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
     quote = q;
     quoteBox.replaceChildren();
     quoteBox.hidden = !q;
+    updateButtons();
     if (!q) return;
     const body = el("div", "hwa-quote-body");
     body.append(el("div", "hwa-quote-author", q.chat && q.chat !== q.author ? `${q.author} · ${q.chat}` : q.author), el("div", "hwa-quote-text", q.text));
@@ -161,9 +180,19 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   stopBtn.hidden = true;
   const sendBtn = el("button", "hwa-btn hwa-send", "➤");
   sendBtn.title = "Enviar";
+  const dictation = (opts.dictation ?? (() => browserDictation()))();
+  const micBtn = el("button", "hwa-btn hwa-mic", "🎤");
+  micBtn.title = "Ditar mensagem";
+  micBtn.hidden = !dictation;
+  const recBox = el("div", "hwa-rec");
+  recBox.hidden = true;
+  const recCancel = el("button", "hwa-btn hwa-rec-cancel", "✕");
+  recCancel.title = "Cancelar ditado";
+  const recTime = el("span", "hwa-rec-time", "0:00");
+  recBox.append(recCancel, el("span", "hwa-rec-dot"), recTime);
   const avatar = makeAvatar(opts.agentName, opts.avatarUrl, "hwa-avatar", opts.color);
   const { app, scroller: list, rows, headerHit } = skin.layout(
-    { avatar, name, sub, actions: opts.headerActions ?? [], errorSlot, quoteBox, preview, attach, file, input, stopBtn, sendBtn },
+    { avatar, name, sub, actions: opts.headerActions ?? [], errorSlot, quoteBox, preview, attach, file, input, stopBtn, sendBtn, micBtn, recBox },
     opts,
   );
   root.append(style, app);
@@ -189,16 +218,70 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
       return t;
     }));
     preview.hidden = images.length === 0;
+    updateButtons();
   };
   const addFiles = async (files: Iterable<Blob>) => {
     for (const f of files) if (f.type.startsWith("image/")) images.push(await readImage(f));
     renderPreview();
   };
 
+  // mic when the box is empty (and while recording), send otherwise — as in WhatsApp
+  function updateButtons() {
+    if (!dictation) return;
+    const empty = !input.value.trim() && !images.length && !quote;
+    micBtn.hidden = !(recording || empty);
+    sendBtn.hidden = !micBtn.hidden;
+  }
+
+  let recording = false;
+  let recBase = "";
+  let recTimer: ReturnType<typeof setInterval> | undefined;
+  const endRecording = () => {
+    recording = false;
+    clearInterval(recTimer);
+    recBox.hidden = true;
+    micBtn.classList.remove("hwa-recording");
+    micBtn.title = "Ditar mensagem";
+    autosize();
+  };
+  const startRecording = () => {
+    if (!dictation || recording) return;
+    recError.replaceChildren();
+    recording = true;
+    recBase = input.value.trim();
+    const t0 = Date.now();
+    recTime.textContent = "0:00";
+    recTimer = setInterval(() => {
+      const sec = Math.floor((Date.now() - t0) / 1000);
+      recTime.textContent = `${Math.floor(sec / 60)}:${pad(sec % 60)}`;
+    }, 1000);
+    recBox.hidden = false;
+    micBtn.classList.add("hwa-recording");
+    micBtn.title = "Parar ditado";
+    updateButtons();
+    dictation.start({
+      onText: (t) => { input.value = recBase && t ? `${recBase} ${t}` : recBase || t; autosize(); },
+      onEnd: (err) => {
+        endRecording();
+        if (err) recError.replaceChildren(el("div", "hwa-error hwa-rec-error", err));
+      },
+    });
+  };
+  const cancelRecording = () => {
+    if (!recording) return;
+    dictation!.cancel();
+    input.value = recBase;
+    endRecording();
+  };
+  micBtn.onclick = () => (recording ? dictation!.stop() : startRecording());
+  recCancel.onclick = cancelRecording;
+
   const submit = () => {
     let text = input.value.trim();
     if (!text && !images.length && !quote) return;
     if (conv.state().activeRunId) return;
+    if (recording) { dictation!.cancel(); endRecording(); }
+    recError.replaceChildren();
     if (quote) { text = formatForward(quote, text); setQuote(null); }
     void conv.send(text, images);
     input.value = "";
@@ -206,7 +289,7 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
     renderPreview();
     autosize();
   };
-  const autosize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; };
+  function autosize() { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; updateButtons(); }
 
   const onKeydown = (e: KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
@@ -242,7 +325,7 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
 
   function render(s: ViewState) {
     sub.textContent = s.toolStatus ?? (s.typing ? "digitando…" : "online");
-    errorSlot.replaceChildren(...(s.error ? [el("div", "hwa-error", s.error)] : []));
+    stateError.replaceChildren(...(s.error ? [el("div", "hwa-error", s.error)] : []));
     stopBtn.hidden = !(s.typing && s.activeRunId);
 
     if (s.failedSend && s.failedSend !== lastFailed && !input.value.trim() && !images.length) {
@@ -316,6 +399,7 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
 
   const unsubscribe = conv.subscribe(render);
   render(conv.state());
+  updateButtons();
 
   return {
     setTheme(t: Theme) { app.setAttribute("data-theme", t); },
@@ -330,6 +414,6 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
       else if (e.type === "paste") onPaste(e as ClipboardEvent);
       else if (e.type === "input") autosize();
     },
-    destroy() { unsubscribe(); style.remove(); app.remove(); },
+    destroy() { cancelRecording(); unsubscribe(); style.remove(); app.remove(); },
   };
 }
