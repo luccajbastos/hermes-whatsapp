@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import { mountChatView } from "../../src/ui/chatView";
+import type { Conversation, ViewState } from "../../src/core/conversation";
+
+const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1 };
+
+function fakeConv(initial: Partial<ViewState> = {}) {
+  let s: ViewState = { ...base, ...initial };
+  const subs = new Set<(s: ViewState) => void>();
+  const calls: Record<string, unknown[][]> = {};
+  const rec = (n: string) => async (...a: unknown[]) => { (calls[n] ??= []).push(a); };
+  const conv: Conversation = {
+    state: () => s,
+    subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
+    refresh: rec("refresh"), send: rec("send"), resume: rec("resume"), answerApproval: rec("answerApproval"), stop: rec("stop"),
+  };
+  return { conv, calls, push: (p: Partial<ViewState>) => { s = { ...s, ...p }; subs.forEach((f) => f(s)); } };
+}
+
+function mount(initial: Partial<ViewState> = {}) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  const f = fakeConv(initial);
+  const view = mountChatView(root, f.conv, { agentName: "Clipador", theme: "light" });
+  return { root, ...f, view };
+}
+
+test("messages render on the right side by role, with time and ticks", () => {
+  const { root } = mount({ messages: [
+    { id: "1", role: "user", text: "oi", images: [], at: new Date(2026, 11, 16, 9, 5).getTime() },
+    { id: "2", role: "assistant", text: "olá", images: [], at: new Date(2026, 11, 16, 9, 6).getTime() },
+  ] });
+  const out = root.querySelector(".hwa-msg.hwa-out")!;
+  const inc = root.querySelector(".hwa-msg.hwa-in")!;
+  expect(out.querySelector(".hwa-text")!.textContent).toBe("oi");
+  expect(out.querySelector(".hwa-time")!.textContent).toBe("09:05");
+  expect(out.querySelector(".hwa-ticks")!.textContent).toBe("✓✓");
+  expect(inc.querySelector(".hwa-text")!.textContent).toBe("olá");
+  expect(inc.querySelector(".hwa-ticks")).toBeNull();
+});
+
+test("header shows name, then typing, then tool status", () => {
+  const { root, push } = mount();
+  expect(root.querySelector(".hwa-name")!.textContent).toBe("Clipador");
+  expect(root.querySelector(".hwa-sub")!.textContent).toBe("online");
+  push({ typing: true });
+  expect(root.querySelector(".hwa-sub")!.textContent).toBe("digitando…");
+  push({ toolStatus: "usando: terminal" });
+  expect(root.querySelector(".hwa-sub")!.textContent).toBe("usando: terminal");
+});
+
+test("pending message shows a single tick and streaming text shows as an agent bubble", () => {
+  const { root } = mount({ pending: { text: "vai", images: [] }, typing: true, streamingText: "parcial" });
+  expect(root.querySelector(".hwa-pending .hwa-ticks")!.textContent).toBe("✓");
+  expect(root.querySelector(".hwa-streaming .hwa-text")!.textContent).toBe("parcial");
+});
+
+test("Enter sends and clears; Shift+Enter does not send", () => {
+  const { root, calls } = mount();
+  const ta = root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
+  ta.value = "linha";
+  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
+  expect(calls.send).toBeUndefined();
+  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(calls.send[0]).toEqual(["linha", []]);
+  expect(ta.value).toBe("");
+});
+
+test("empty input does not send", () => {
+  const { root, calls } = mount();
+  const ta = root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
+  ta.value = "   ";
+  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(calls.send).toBeUndefined();
+});
+
+test("approval shows one button per choice and Negar answers deny", () => {
+  const { root, calls } = mount({ approval: { runId: "r", requestId: "q", command: "rm x", description: "Apagar", choices: ["once", "session", "always", "deny"] } });
+  const box = root.querySelector(".hwa-approval")!;
+  expect(box.textContent).toContain("rm x");
+  const labels = [...box.querySelectorAll("button")].map((b) => b.textContent);
+  expect(labels).toEqual(["Aprovar uma vez", "Aprovar nesta conversa", "Sempre aprovar", "Negar"]);
+  (box.querySelector('button[data-choice="deny"]') as HTMLButtonElement).click();
+  expect(calls.answerApproval[0]).toEqual(["deny"]);
+});
+
+test("error shows a banner", () => {
+  const { root, push } = mount();
+  expect(root.querySelector(".hwa-error")).toBeNull();
+  push({ error: "Sem conexão com o Hermes. O Tailscale está ligado?" });
+  expect(root.querySelector(".hwa-error")!.textContent).toContain("Tailscale");
+});
+
+test("agent HTML is literal text inside the bubble", () => {
+  const { root } = mount({ messages: [{ id: "1", role: "assistant", text: "<b>x</b><img src=x onerror=alert(1)>", images: [], at: 0 }] });
+  expect(root.querySelector(".hwa-msg b, .hwa-msg img")).toBeNull();
+  expect(root.querySelector(".hwa-text")!.textContent).toBe("<b>x</b><img src=x onerror=alert(1)>");
+});
+
+test("stop button appears while typing and calls stop", () => {
+  const { root, calls, push } = mount();
+  expect(root.querySelector<HTMLButtonElement>(".hwa-stop")!.hidden).toBe(true);
+  push({ typing: true, activeRunId: "r" });
+  const stop = root.querySelector<HTMLButtonElement>(".hwa-stop")!;
+  expect(stop.hidden).toBe(false);
+  stop.click();
+  expect(calls.stop).toHaveLength(1);
+});
+
+test("setTheme switches the theme attribute; destroy unsubscribes and clears", () => {
+  const { root, view, push } = mount();
+  view.setTheme("dark");
+  expect(root.querySelector(".hwa-app")!.getAttribute("data-theme")).toBe("dark");
+  view.destroy();
+  push({ error: "x" });
+  expect(root.querySelector(".hwa-app")).toBeNull();
+});

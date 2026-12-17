@@ -1,0 +1,205 @@
+import type { Conversation, ViewState } from "../core/conversation";
+import type { ChatMessage } from "../core/types";
+import { makeAvatar } from "./avatar";
+import { renderMarkdown } from "./markdown";
+import { CHAT_CSS } from "./styles";
+
+export type Theme = "light" | "dark";
+export type ChatViewOptions = { agentName: string; avatarUrl?: string; theme: Theme };
+
+const CHOICE_LABELS: Record<string, string> = {
+  once: "Aprovar uma vez",
+  session: "Aprovar nesta conversa",
+  always: "Sempre aprovar",
+  deny: "Negar",
+};
+
+const MAX_IMAGE_SIDE = 1600;
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const hhmm = (ms: number) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const dayLabel = (ms: number) => {
+  const d = new Date(ms), today = new Date();
+  const y = new Date(); y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Hoje";
+  if (d.toDateString() === y.toDateString()) return "Ontem";
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** Read an image file as a data URL, downscaled to MAX_IMAGE_SIDE when the browser can. */
+export async function readImage(file: Blob): Promise<string> {
+  const raw = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+  if (typeof createImageBitmap !== "function") return raw;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && file.size < 1_500_000) return raw;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } catch {
+    return raw;
+  }
+}
+
+export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation, opts: ChatViewOptions) {
+  const style = el("style");
+  style.textContent = CHAT_CSS;
+  const app = el("div", "hwa-app");
+  app.setAttribute("data-theme", opts.theme);
+
+  // header
+  const header = el("div", "hwa-header");
+  const headerText = el("div", "hwa-header-text");
+  const name = el("div", "hwa-name", opts.agentName);
+  const sub = el("div", "hwa-sub", "online");
+  headerText.append(name, sub);
+  header.append(makeAvatar(opts.agentName, opts.avatarUrl), headerText);
+
+  const errorSlot = el("div");
+  const list = el("div", "hwa-list");
+
+  // composer
+  const preview = el("div", "hwa-preview");
+  preview.hidden = true;
+  const composer = el("div", "hwa-composer");
+  const attach = el("button", "hwa-btn hwa-attach", "📎");
+  attach.title = "Anexar imagem";
+  const file = el("input");
+  file.type = "file";
+  file.accept = "image/*";
+  file.hidden = true;
+  const input = el("textarea", "hwa-input");
+  input.rows = 1;
+  input.placeholder = "Digite uma mensagem";
+  const stopBtn = el("button", "hwa-btn hwa-stop", "■");
+  stopBtn.title = "Parar resposta";
+  stopBtn.hidden = true;
+  const sendBtn = el("button", "hwa-btn hwa-send", "➤");
+  sendBtn.title = "Enviar";
+  composer.append(attach, file, input, stopBtn, sendBtn);
+
+  app.append(header, errorSlot, list, preview, composer);
+  root.append(style, app);
+
+  let images: string[] = [];
+  const renderPreview = () => {
+    preview.replaceChildren(...images.map((src, i) => {
+      const t = el("div", "hwa-thumb");
+      const img = el("img");
+      img.src = src;
+      const x = el("button", undefined, "✕");
+      x.title = "Remover";
+      x.onclick = () => { images.splice(i, 1); renderPreview(); };
+      t.append(img, x);
+      return t;
+    }));
+    preview.hidden = images.length === 0;
+  };
+  const addFiles = async (files: Iterable<Blob>) => {
+    for (const f of files) if (f.type.startsWith("image/")) images.push(await readImage(f));
+    renderPreview();
+  };
+
+  const submit = () => {
+    const text = input.value.trim();
+    if (!text && !images.length) return;
+    if (conv.state().activeRunId) return;
+    void conv.send(text, images);
+    input.value = "";
+    images = [];
+    renderPreview();
+    autosize();
+  };
+  const autosize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; };
+
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation(); // keep WhatsApp shortcuts from firing while typing here
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+  });
+  input.addEventListener("keyup", (e) => e.stopPropagation());
+  input.addEventListener("keypress", (e) => e.stopPropagation());
+  input.addEventListener("input", autosize);
+  input.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (files.length) { e.preventDefault(); void addFiles(files); }
+  });
+  sendBtn.onclick = submit;
+  attach.onclick = () => file.click();
+  file.onchange = () => { void addFiles(file.files ?? []); file.value = ""; };
+  stopBtn.onclick = () => void conv.stop();
+
+  function bubble(m: { role: "user" | "assistant"; text: string; images: string[]; at: number }, extra = "", ticks?: string) {
+    const b = el("div", `hwa-msg ${m.role === "user" ? "hwa-out" : "hwa-in"} ${extra}`.trim());
+    for (const src of m.images) { const img = el("img", "hwa-img"); img.src = src; b.append(img); }
+    const t = el("div", "hwa-text");
+    const meta = el("span", "hwa-meta");
+    meta.append(el("span", "hwa-time", hhmm(m.at)));
+    if (ticks) meta.append(el("span", "hwa-ticks", ticks));
+    const spacer = el("span", "hwa-spacer");
+    spacer.style.width = ticks ? "70px" : "50px";
+    t.append(renderMarkdown(m.text), spacer);
+    b.append(t, meta);
+    return b;
+  }
+
+  function render(s: ViewState) {
+    sub.textContent = s.toolStatus ?? (s.typing ? "digitando…" : "online");
+    errorSlot.replaceChildren(...(s.error ? [el("div", "hwa-error", s.error)] : []));
+    stopBtn.hidden = !(s.typing && s.activeRunId);
+
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    const nodes: HTMLElement[] = [];
+    let lastDay = "", lastRole = "";
+    const push = (m: ChatMessage | { role: "user" | "assistant"; text: string; images: string[]; at: number }, extra: string, ticks?: string) => {
+      const day = dayLabel(m.at);
+      if (day !== lastDay) { nodes.push(el("div", "hwa-day", day)); lastDay = day; lastRole = ""; }
+      nodes.push(bubble(m, `${extra} ${m.role === lastRole ? "hwa-same" : ""}`, ticks));
+      lastRole = m.role;
+    };
+    for (const m of s.messages) push(m, "", m.role === "user" ? "✓✓" : undefined);
+    const now = Date.now();
+    if (s.pending) push({ role: "user", text: s.pending.text, images: s.pending.images, at: now }, "hwa-pending", "✓");
+    if (s.streamingText) push({ role: "assistant", text: s.streamingText, images: [], at: now }, "hwa-streaming");
+    if (s.approval) {
+      const a = s.approval;
+      const box = el("div", "hwa-approval");
+      box.append(el("div", undefined, a.description || "O agente pediu aprovação para executar:"));
+      if (a.command) box.append(el("pre", undefined, a.command));
+      const choices = el("div", "hwa-choices");
+      for (const c of a.choices) {
+        const btn = el("button", undefined, CHOICE_LABELS[c] ?? c);
+        btn.setAttribute("data-choice", c);
+        btn.onclick = () => void conv.answerApproval(c);
+        choices.append(btn);
+      }
+      box.append(choices);
+      nodes.push(box);
+    }
+    list.replaceChildren(...nodes);
+    if (nearBottom || s.typing) list.scrollTop = list.scrollHeight;
+  }
+
+  const unsubscribe = conv.subscribe(render);
+  render(conv.state());
+
+  return {
+    setTheme(t: Theme) { app.setAttribute("data-theme", t); },
+    focus() { input.focus(); },
+    destroy() { unsubscribe(); style.remove(); app.remove(); },
+  };
+}
