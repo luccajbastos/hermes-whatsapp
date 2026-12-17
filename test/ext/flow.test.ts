@@ -73,13 +73,13 @@ test("bug: Enter routed through the key shield and injector shows the message as
     createClient: () => client, createConversation, every: () => () => {},
   });
   const remote = createRemoteConversation(() => content);
-  const inj = startInjector(document, { mount: mountChatView, conversation: remote, agentName: "C", onVisibility: (v) => remote.setVisible(v), shadowMode: "open" });
+  const inj = startInjector(document, { mount: mountChatView, conversation: remote, agentName: "C", onVisibility: (v) => remote.setVisible(v) });
   const shield = installKeyShield(window, (e) => inj.routeEvent(e));
   try {
     await tick();
     (document.getElementById("hwa-contact") as HTMLElement).click();
     await tick();
-    const root = document.getElementById("hwa-panel")!.shadowRoot!;
+    const root = document.getElementById("hwa-panel")!;
     const ta = root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
     ta.focus();
     ta.value = "oi";

@@ -57,22 +57,63 @@ export async function readImage(file: Blob): Promise<string> {
   }
 }
 
-export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation, opts: ChatViewOptions) {
-  const style = el("style");
-  style.textContent = CHAT_CSS;
-  const app = el("div", "hwa-app");
-  app.setAttribute("data-theme", opts.theme);
+export type BubbleData = { role: "user" | "assistant"; text: string; images: string[]; at: number };
 
-  // header
-  const header = el("div", "hwa-header");
-  const headerText = el("div", "hwa-header-text");
+/** The parts the behaviour owns; a skin only arranges and decorates them. */
+export type SkinParts = {
+  avatar: HTMLElement; name: HTMLElement; sub: HTMLElement; actions: HTMLElement[];
+  errorSlot: HTMLElement; quoteBox: HTMLElement; preview: HTMLElement;
+  attach: HTMLButtonElement; file: HTMLInputElement; input: HTMLTextAreaElement; stopBtn: HTMLButtonElement; sendBtn: HTMLButtonElement;
+};
+
+/**
+ * How the chat looks. Contract (the tests rely on it): the root has .hwa-app; bubbles are
+ * .hwa-msg.hwa-in/.hwa-out holding .hwa-text, .hwa-time and (outgoing) .hwa-ticks.
+ */
+export type ChatSkin = {
+  css: string;
+  layout(p: SkinParts, opts: ChatViewOptions): { app: HTMLElement; scroller: HTMLElement; rows: HTMLElement };
+  bubble(m: BubbleData, extra: string, ticks?: string): HTMLElement;
+  day(label: string): HTMLElement;
+};
+
+export const defaultSkin: ChatSkin = {
+  css: CHAT_CSS,
+  layout(p, opts) {
+    const app = el("div", "hwa-app");
+    app.setAttribute("data-theme", opts.theme);
+    const header = el("div", "hwa-header");
+    const headerText = el("div", "hwa-header-text");
+    headerText.append(p.name, p.sub);
+    header.append(p.avatar, headerText, ...p.actions);
+    const list = el("div", "hwa-list");
+    const composer = el("div", "hwa-composer");
+    composer.append(p.attach, p.file, p.input, p.stopBtn, p.sendBtn);
+    app.append(header, p.errorSlot, list, p.quoteBox, p.preview, composer);
+    return { app, scroller: list, rows: list };
+  },
+  bubble(m, extra, ticks) {
+    const b = el("div", `hwa-msg ${m.role === "user" ? "hwa-out" : "hwa-in"} ${extra}`.trim());
+    for (const src of m.images) { const img = el("img", "hwa-img"); img.src = src; b.append(img); }
+    const t = el("div", "hwa-text");
+    const meta = el("span", "hwa-meta");
+    meta.append(el("span", "hwa-time", hhmm(m.at)));
+    if (ticks) meta.append(el("span", "hwa-ticks", ticks));
+    const spacer = el("span", "hwa-spacer");
+    spacer.style.width = ticks ? "70px" : "50px";
+    t.append(renderMarkdown(m.text), spacer);
+    b.append(t, meta);
+    return b;
+  },
+  day: (label) => el("div", "hwa-day", label),
+};
+
+export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation, opts: ChatViewOptions, skin: ChatSkin = defaultSkin) {
+  const style = el("style");
+  style.textContent = skin.css;
   const name = el("div", "hwa-name", opts.agentName);
   const sub = el("div", "hwa-sub", "online");
-  headerText.append(name, sub);
-  header.append(makeAvatar(opts.agentName, opts.avatarUrl), headerText, ...(opts.headerActions ?? []));
-
   const errorSlot = el("div");
-  const list = el("div", "hwa-list");
 
   // quoted message being commented (forward with comment)
   const quoteBox = el("div", "hwa-quote");
@@ -94,7 +135,6 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   // composer
   const preview = el("div", "hwa-preview");
   preview.hidden = true;
-  const composer = el("div", "hwa-composer");
   const attach = el("button", "hwa-btn hwa-attach", "📎");
   attach.title = "Anexar imagem";
   const file = el("input");
@@ -109,9 +149,10 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   stopBtn.hidden = true;
   const sendBtn = el("button", "hwa-btn hwa-send", "➤");
   sendBtn.title = "Enviar";
-  composer.append(attach, file, input, stopBtn, sendBtn);
-
-  app.append(header, errorSlot, list, quoteBox, preview, composer);
+  const { app, scroller: list, rows } = skin.layout(
+    { avatar: makeAvatar(opts.agentName, opts.avatarUrl), name, sub, actions: opts.headerActions ?? [], errorSlot, quoteBox, preview, attach, file, input, stopBtn, sendBtn },
+    opts,
+  );
   root.append(style, app);
 
   let images: string[] = [];
@@ -166,26 +207,14 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   file.onchange = () => { void addFiles(file.files ?? []); file.value = ""; };
   stopBtn.onclick = () => void conv.stop();
 
-  function bubble(m: { role: "user" | "assistant"; text: string; images: string[]; at: number }, extra = "", ticks?: string) {
-    const b = el("div", `hwa-msg ${m.role === "user" ? "hwa-out" : "hwa-in"} ${extra}`.trim());
-    for (const src of m.images) { const img = el("img", "hwa-img"); img.src = src; b.append(img); }
-    const t = el("div", "hwa-text");
-    const meta = el("span", "hwa-meta");
-    meta.append(el("span", "hwa-time", hhmm(m.at)));
-    if (ticks) meta.append(el("span", "hwa-ticks", ticks));
-    const spacer = el("span", "hwa-spacer");
-    spacer.style.width = ticks ? "70px" : "50px";
-    t.append(renderMarkdown(m.text), spacer);
-    b.append(t, meta);
-    return b;
-  }
+  const bubble = (m: BubbleData, extra = "", ticks?: string) => skin.bubble(m, extra, ticks);
 
   // History and the "tail" (pending / approval) render separately, and only when they change:
   // the view lives inside WhatsApp's page, so needless rebuilds cost its main thread and selections.
   const historyBox = el("div", "hwa-history");
   const tailBox = el("div", "hwa-tail");
   historyBox.style.display = tailBox.style.display = "contents";
-  list.append(historyBox, tailBox);
+  rows.append(historyBox, tailBox);
   let historySig = "";
   let tailSig = "";
   let lastFailed: ViewState["failedSend"] = null;
@@ -206,9 +235,9 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
     const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
     let scroll = false;
     let lastDay = "", lastRole = "";
-    const place = (nodes: HTMLElement[], m: { role: "user" | "assistant"; text: string; images: string[]; at: number }, extra: string, ticks?: string) => {
+    const place = (nodes: HTMLElement[], m: BubbleData, extra: string, ticks?: string) => {
       const day = dayLabel(m.at);
-      if (day !== lastDay) { nodes.push(el("div", "hwa-day", day)); lastDay = day; lastRole = ""; }
+      if (day !== lastDay) { nodes.push(skin.day(day)); lastDay = day; lastRole = ""; }
       nodes.push(bubble(m, `${extra} ${m.role === lastRole ? "hwa-same" : ""}`, ticks));
       lastRole = m.role;
     };

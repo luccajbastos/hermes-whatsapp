@@ -3,7 +3,8 @@ import { createRemoteConversation, PORT_NAME } from "./bridge";
 import { startInjector } from "./wa/injector";
 import { findAnchors } from "./wa/selectors";
 import { installKeyShield } from "./keyShield";
-import { startForwardBar } from "./wa/forwardBar";
+import { startMessageMenu } from "./wa/messageMenu";
+import { syncWallpaper, waSkin } from "./wa/waSkin";
 
 // document_start: must be registered before WhatsApp's own key listeners (see keyShield.ts)
 let routeEvent: ((e: Event) => void) | null = null;
@@ -39,18 +40,19 @@ async function main() {
     if (started) return;
     started = true;
     const injector = startInjector(document, {
-      mount: mountChatView,
+      mount: (root, conv, o) => mountChatView(root, conv, o, waSkin),
       conversation,
       agentName: agent.agentName,
       avatarUrl: agent.avatarUrl,
       onVisibility: (v) => conversation.setVisible(v),
+      onShow: (panel) => syncWallpaper(document, panel),
     });
     routeEvent = (e) => injector.routeEvent(e);
     try {
-      const bar = startForwardBar(document, { onForward: (m, mode) => injector.forward(m, mode), isPanelOpen: () => injector.isOpen() }, agent.agentName);
-      document.addEventListener("hwa:instance", () => bar.stop(), { once: true });
+      const menu = startMessageMenu(document, { agentName: agent.agentName, onForward: (m, mode) => injector.forward(m, mode) });
+      document.addEventListener("hwa:instance", () => menu.stop(), { once: true });
     } catch (e) {
-      console.warn("[hermes-wa] não consegui ligar o botão de encaminhar", e);
+      console.warn("[hermes-wa] não consegui ligar o encaminhamento pelo menu", e);
     }
   });
 }

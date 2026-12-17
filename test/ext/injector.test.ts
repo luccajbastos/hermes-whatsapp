@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { WA as WAC } from "../../src/ext/wa/waClasses";
 import { startInjector } from "../../src/ext/wa/injector";
 import { findAnchors } from "../../src/ext/wa/selectors";
 import type { Conversation, ViewState } from "../../src/core/conversation";
@@ -32,7 +33,7 @@ function setup(html = WA) {
     conversation: f.conv,
     agentName: "Clipador",
     onVisibility: (v) => vis.push(v),
-    shadowMode: "open",
+
   });
   current = inj;
   return { ...f, inj, mounts, vis };
@@ -53,7 +54,7 @@ test("anchors are found in the WhatsApp layout", () => {
 test("the agent contact is inserted right before the chat list", () => {
   setup();
   expect(contact().nextElementSibling!.id).toBe("pane-side");
-  expect(contact().shadowRoot!.textContent).toContain("Clipador");
+  expect(contact().textContent).toContain("Clipador");
 });
 
 test("clicking the contact opens the panel over the main column and mounts once", () => {
@@ -98,7 +99,7 @@ test("without the WhatsApp anchors nothing is inserted and a warning is logged",
 test("a new agent reply while the panel is hidden bumps the unread badge; opening clears it", () => {
   const { push } = setup();
   push({ messages: [m("1", "user", "oi"), m("2", "assistant", "olá")] });
-  const badge = () => contact().shadowRoot!.querySelector(".hwa-unread") as HTMLElement;
+  const badge = () => contact().querySelector(".hwa-unread") as HTMLElement;
   expect(badge().hidden).toBe(true);
   push({ messages: [m("1", "user", "oi"), m("2", "assistant", "olá"), m("3", "assistant", "pronto")] });
   expect(badge().hidden).toBe(false);
@@ -110,7 +111,7 @@ test("a new agent reply while the panel is hidden bumps the unread badge; openin
 test("the contact shows a preview of the last message", () => {
   const { push } = setup();
   push({ messages: [m("1", "user", "oi"), m("2", "assistant", "olá, tudo certo")] });
-  expect(contact().shadowRoot!.querySelector(".hwa-preview-text")!.textContent).toBe("olá, tudo certo");
+  expect(contact().querySelector(".hwa-preview-text")!.textContent).toBe("olá, tudo certo");
 });
 
 test("stop() removes everything it inserted", () => {
@@ -124,11 +125,11 @@ test("stop() removes everything it inserted", () => {
 test("a second injector (extension reloaded) takes over: the old one stops, no duplicate contact", async () => {
   const first = setup();
   const f2 = fakeConv();
-  const second = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f2.conv, agentName: "Clipador", onVisibility: () => {}, shadowMode: "open" });
+  const second = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f2.conv, agentName: "Clipador", onVisibility: () => {} });
   await flush();
   expect(document.querySelectorAll("#hwa-contact")).toHaveLength(1);
   first.push({ messages: [m("9", "assistant", "velho")] });
-  expect(contact().shadowRoot!.querySelector(".hwa-preview-text")!.textContent).toBe("");
+  expect(contact().querySelector(".hwa-preview-text")!.textContent).toBe("");
   second.stop();
 });
 
@@ -184,20 +185,21 @@ test("I7: a real chat opened by other means (#main appears/changes) hides the pa
   expect(vis.at(-1)).toBe(false);
 });
 
-test("I5: by default the shadow roots are closed to page scripts", () => {
+test("panel and contact are plain DOM so WhatsApp's stylesheet paints them (ruling: replaces I5 closed shadow)", () => {
   document.body.innerHTML = WA;
   const f = fakeConv();
   current = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "Clipador", onVisibility: () => {} });
   contact().click();
   expect(contact().shadowRoot).toBeNull();
   expect(panel()!.shadowRoot).toBeNull();
+  expect(contact().querySelector('[data-testid="cell-frame-container"], .' + WAC.cellFrame.split(" ")[0])).not.toBeNull();
 });
 
 test("routeEvent hands shielded events to the open panel's view only", () => {
   document.body.innerHTML = WA;
   const handled: string[] = [];
   const f = fakeConv();
-  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent: (e: Event) => handled.push(e.type) })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {}, shadowMode: "open" });
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent: (e: Event) => handled.push(e.type) })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {} });
   current = inj;
   inj.routeEvent(new KeyboardEvent("keydown"));
   expect(handled).toEqual([]);
@@ -210,7 +212,7 @@ test("forward 'send' opens the panel and sends the quoted message; 'comment' ope
   document.body.innerHTML = WA;
   const quotes: unknown[] = [];
   const f = fakeConv();
-  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, setQuote: (q: unknown) => quotes.push(q) })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {}, shadowMode: "open" });
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, setQuote: (q: unknown) => quotes.push(q) })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {} });
   current = inj;
   const m = { author: "Ana", when: "x", chat: "Ana", text: "Viu?" };
   inj.forward(m, "comment");
@@ -242,7 +244,7 @@ test("bug: switching chats while #main stays the same element (header changes) h
   main.innerHTML = '<header><span dir="auto" title="Maria">Maria</span></header>';
   document.querySelector(".main-col")!.append(main);
   const f = fakeConv();
-  current = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {}, shadowMode: "open" });
+  current = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {} });
   contact().click();
   await flush();
   expect(panel()!.hidden).toBe(false);
@@ -255,7 +257,7 @@ test("bug: switching chats while #main stays the same element (header changes) h
 test("bug: Esc typed inside the panel (routed by the key shield) closes it", () => {
   document.body.innerHTML = WA;
   const f = fakeConv();
-  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent() {} })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {}, shadowMode: "open" });
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent() {} })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {} });
   current = inj;
   contact().click();
   inj.routeEvent(new KeyboardEvent("keydown", { key: "Escape" }));

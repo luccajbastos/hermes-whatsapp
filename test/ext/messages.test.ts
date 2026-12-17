@@ -3,18 +3,28 @@ import { readFileSync } from "node:fs";
 import { chatName, formatForward, readMessage } from "../../src/ext/wa/messages";
 
 beforeEach(() => { document.body.innerHTML = readFileSync("test/fixtures/wa-chat.html", "utf8"); });
-const row = (id: string) => document.querySelector(`[data-id^="${id}"]`)!;
+const row = (id: string) => document.querySelector(`[data-id="${id}"]`)!.closest('[role="row"]')!;
 
-test("reads author, time, chat and text (emoji kept) from a WhatsApp message", () => {
-  const inner = row("false_120@g.us_AAA").querySelector("span span")!;
-  expect(readMessage(inner)).toEqual({
-    author: "Ana Souza", when: "16/12/2026 21:50", chat: "Grupo Cortes",
+test("reads author, time, chat and text (emoji kept) from a real-shaped WhatsApp message row", () => {
+  expect(readMessage(row("3EB0AAA"))).toEqual({
+    author: "Ana Souza", when: "12/16/2026 9:50 PM", chat: "Grupo Cortes",
     text: "Viu o corte do Podpah? 😂\nFicou ótimo",
   });
 });
 
+test("an unsaved contact (phone number) uses the name WhatsApp shows next to the message, when there is one", () => {
+  const r = row("3EB0BBB");
+  expect(readMessage(r)!.author).toBe("+55 69 9999-0000");
+  r.querySelector('[data-testid="msg-container"]')!.insertAdjacentHTML("afterbegin", '<span data-testid="author">~ Bruno</span>');
+  expect(readMessage(r)!.author).toBe("Bruno (+55 69 9999-0000)");
+});
+
+test("works from any element inside the message too", () => {
+  expect(readMessage(row("3EB0AAA").querySelector("img")!)!.author).toBe("Ana Souza");
+});
+
 test("messages without text (stickers, media) are not forwardable", () => {
-  expect(readMessage(row("false_120@g.us_CCC"))).toBeNull();
+  expect(readMessage(row("3EB0CCC"))).toBeNull();
   expect(readMessage(document.querySelector("header")!)).toBeNull();
 });
 

@@ -2,6 +2,7 @@ import type { Conversation, ViewState } from "../../core/conversation";
 import { makeAvatar } from "../../ui/avatar";
 import type { mountChatView } from "../../ui/chatView";
 import { setShown } from "./show";
+import { WA } from "./waClasses";
 import { chatName, formatForward, type ForwardedMessage } from "./messages";
 import { detectTheme, findAnchors, mainArea, type Anchors } from "./selectors";
 
@@ -11,32 +12,22 @@ export type InjectorDeps = {
   agentName: string;
   avatarUrl?: string;
   onVisibility(visible: boolean): void;
-  /** "closed" (default) keeps page scripts out of the transcript and controls; tests use "open". */
-  shadowMode?: ShadowRootMode;
+  /** called each time the panel is shown (e.g. to copy WhatsApp's current wallpaper) */
+  onShow?(panel: HTMLElement): void;
 };
 
+// The contact row uses WhatsApp's own chat-list classes (waClasses.ts); this only adds what a
+// real row gets from WhatsApp's state (selected background, unread badge) plus the "IA" tag.
 const CONTACT_CSS = `
-:host { all: initial; display: block; }
-.row { display: flex; align-items: center; height: 72px; padding: 0 15px 0 13px; gap: 15px; cursor: pointer;
-  font: 14px "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #111b21; background: #fff; }
-.row:hover { background: #f5f6f6; }
-.row.open { background: #f0f2f5; }
-.dark .row { background: #111b21; color: #e9edef; }
-.dark .row:hover { background: #202c33; }
-.dark .row.open { background: #2a3942; }
-.hwa-avatar { width: 49px; height: 49px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; overflow: hidden; background: #25a18e; flex: none; }
-.hwa-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.body { flex: 1; min-width: 0; border-bottom: 1px solid #e9edef; height: 100%; display: flex; flex-direction: column; justify-content: center; }
-.dark .body { border-color: #222d34; }
-.top, .bottom { display: flex; align-items: center; gap: 6px; }
-.name { flex: 1; font-size: 17px; line-height: 21px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag { font-size: 10px; color: #fff; background: #8696a0; border-radius: 4px; padding: 0 4px; }
-.time { font-size: 12px; color: #667781; }
-.hwa-preview-text { flex: 1; font-size: 14px; color: #667781; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
-.dark .time, .dark .hwa-preview-text { color: #8696a0; }
-.hwa-unread { min-width: 20px; height: 20px; border-radius: 10px; background: #25d366; color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; padding: 0 4px; box-sizing: border-box; }
-.hwa-unread[hidden] { display: none; }
-.unread .time { color: #1fa855; }
+#hwa-contact { position: relative; }
+#hwa-contact.hwa-open > div { background-color: rgba(134, 150, 160, .18); }
+#hwa-contact .hwa-avatar { width: 49px; height: 49px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; overflow: hidden; background: #25a18e; flex: none; }
+#hwa-contact .hwa-avatar img { width: 100%; height: 100%; object-fit: cover; }
+#hwa-contact .hwa-name { flex: 0 1 auto; }
+#hwa-contact .hwa-tag { flex: none; margin-left: 6px; font-size: 10px; line-height: 14px; color: #fff; background: #8696a0; border-radius: 4px; padding: 0 4px; }
+#hwa-contact .hwa-unread { flex: none; min-width: 20px; height: 20px; border-radius: 10px; background: #25d366; color: #111b21; font-size: 12px; font-weight: 600; display: grid; place-items: center; padding: 0 5px; box-sizing: border-box; margin-left: 6px; }
+#hwa-contact .hwa-unread[hidden] { display: none; }
+#hwa-contact.hwa-has-unread .hwa-time { color: #25d366; }
 `;
 
 const TAKEOVER = "hwa:takeover";
@@ -53,10 +44,8 @@ export type Injector = { stop(): void; routeEvent(e: Event): void; forward(m: Fo
 
 export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   const win = doc.defaultView!;
-  const mode = deps.shadowMode ?? "closed";
   let anchors: Anchors | null = null;
   let contact: HTMLElement | null = null;
-  let contactRoot: ShadowRoot | null = null;
   let panel: HTMLElement | null = null;
   let view: ReturnType<typeof mountChatView> | null = null;
   let open = false;
@@ -69,33 +58,57 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   // An orphaned copy (extension reloaded without reloading the tab) would fight this one: stop it.
   doc.dispatchEvent(new CustomEvent(TAKEOVER));
 
+  const ensureContactStyle = () => {
+    if (doc.getElementById("hwa-contact-style")) return;
+    const style = doc.createElement("style");
+    style.id = "hwa-contact-style";
+    style.textContent = CONTACT_CSS;
+    doc.head.append(style);
+  };
+
+  const mk = (tag: string, cls: string, text?: string) => {
+    const e = doc.createElement(tag);
+    e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+
   const makeContact = () => {
+    ensureContactStyle();
     const host = doc.createElement("div");
     host.id = "hwa-contact";
-    const root = host.attachShadow({ mode });
-    const style = doc.createElement("style");
-    style.textContent = CONTACT_CSS;
-    const wrap = doc.createElement("div");
-    wrap.className = `wrap ${theme}`;
-    wrap.innerHTML = `<div class="row"><div class="body"><div class="top"><span class="name"></span><span class="tag">IA</span><span class="time"></span></div><div class="bottom"><span class="hwa-preview-text"></span><span class="hwa-unread" hidden></span></div></div></div>`;
-    wrap.querySelector(".row")!.prepend(makeAvatar(deps.agentName, deps.avatarUrl));
-    wrap.querySelector(".name")!.textContent = deps.agentName;
-    root.append(style, wrap);
-    contactRoot = root;
+    const frame = mk("div", WA.cellFrame);
+    const avatarCol = mk("div", "x78zum5");
+    const avatarSlot = mk("div", WA.cellAvatarCol);
+    avatarSlot.append(makeAvatar(deps.agentName, deps.avatarUrl));
+    avatarCol.append(avatarSlot);
+    const main = mk("div", WA.cellMain);
+    const top = mk("div", WA.cellTop);
+    const title = mk("div", WA.cellTitle);
+    title.append(mk("span", `${WA.cellTitleText} hwa-name`, deps.agentName), mk("span", "hwa-tag", "IA"));
+    const time = mk("div", WA.cellTime);
+    time.append(mk("span", `${WA.cellTimeText} hwa-time`));
+    top.append(title, time);
+    const bottom = mk("div", WA.cellBottom);
+    const preview = mk("div", WA.cellPreview);
+    preview.append(mk("span", "hwa-preview-text"));
+    const badge = mk("span", "hwa-unread");
+    badge.hidden = true;
+    bottom.append(preview, badge);
+    main.append(top, bottom);
+    frame.append(avatarCol, main);
+    host.append(frame);
     return host;
   };
 
   const renderContact = (s: ViewState = deps.conversation.state()) => {
-    const root = contactRoot;
-    if (!root) return;
-    root.querySelector(".wrap")!.className = `wrap ${theme}`;
-    const row = root.querySelector(".row")!;
-    row.classList.toggle("open", open);
-    row.classList.toggle("unread", unread > 0);
+    if (!contact) return;
+    contact.classList.toggle("hwa-open", open);
+    contact.classList.toggle("hwa-has-unread", unread > 0);
     const last = s.messages.at(-1);
-    root.querySelector(".hwa-preview-text")!.textContent = s.typing ? (s.toolStatus ?? "digitando…") : last ? last.text.replace(/\s+/g, " ") : "";
-    root.querySelector(".time")!.textContent = last ? timeLabel(last.at) : "";
-    const badge = root.querySelector<HTMLElement>(".hwa-unread")!;
+    contact.querySelector(".hwa-preview-text")!.textContent = s.typing ? (s.toolStatus ?? "digitando…") : last ? last.text.replace(/\s+/g, " ") : "";
+    contact.querySelector(".hwa-time")!.textContent = last ? timeLabel(last.at) : "";
+    const badge = contact.querySelector<HTMLElement>(".hwa-unread")!;
     badge.hidden = unread === 0;
     badge.textContent = String(unread);
   };
@@ -125,9 +138,8 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     panel.id = "hwa-panel";
     panel.style.cssText = "position:fixed;z-index:1000;";
     for (const t of SWALLOW) panel.addEventListener(t, swallow);
-    const root = panel.attachShadow({ mode });
     doc.body.append(panel);
-    view = deps.mount(root, deps.conversation, { agentName: deps.agentName, avatarUrl: deps.avatarUrl, theme });
+    view = deps.mount(panel, deps.conversation, { agentName: deps.agentName, avatarUrl: deps.avatarUrl, theme });
     resizeObs?.disconnect();
     resizeObs = typeof ResizeObserver === "function" ? new ResizeObserver(placePanel) : null;
     resizeObs?.observe(anchors.side);
@@ -142,6 +154,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
       if (!p) return;
       placePanel();
       setShown(p, true);
+      try { deps.onShow?.(p); } catch (e) { warn("falha ao preparar o painel", e); }
       open = true;
       mainAtOpen = doc.getElementById("main");
       chatAtOpen = chatName(doc);
@@ -287,7 +300,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
       resizeObs?.disconnect();
       detach();
       contact = null;
-      contactRoot = null;
+      doc.getElementById("hwa-contact-style")?.remove();
     },
   };
   return api;
