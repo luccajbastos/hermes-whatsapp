@@ -127,17 +127,21 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   };
   const autosize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; };
 
+  const onKeydown = (e: KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+  };
   input.addEventListener("keydown", (e) => {
     e.stopPropagation(); // keep WhatsApp shortcuts from firing while typing here
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    onKeydown(e);
   });
   input.addEventListener("keyup", (e) => e.stopPropagation());
   input.addEventListener("keypress", (e) => e.stopPropagation());
   input.addEventListener("input", autosize);
-  input.addEventListener("paste", (e) => {
+  const onPaste = (e: ClipboardEvent) => {
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
     if (files.length) { e.preventDefault(); void addFiles(files); }
-  });
+  };
+  input.addEventListener("paste", onPaste);
   sendBtn.onclick = submit;
   attach.onclick = () => file.click();
   file.onchange = () => { void addFiles(file.files ?? []); file.value = ""; };
@@ -157,41 +161,80 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
     return b;
   }
 
+  // History and the "tail" (pending / approval) render separately, and only when they change:
+  // the view lives inside WhatsApp's page, so needless rebuilds cost its main thread and selections.
+  const historyBox = el("div", "hwa-history");
+  const tailBox = el("div", "hwa-tail");
+  historyBox.style.display = tailBox.style.display = "contents";
+  list.append(historyBox, tailBox);
+  let historySig = "";
+  let tailSig = "";
+  let lastFailed: ViewState["failedSend"] = null;
+
   function render(s: ViewState) {
     sub.textContent = s.toolStatus ?? (s.typing ? "digitando…" : "online");
     errorSlot.replaceChildren(...(s.error ? [el("div", "hwa-error", s.error)] : []));
     stopBtn.hidden = !(s.typing && s.activeRunId);
 
+    if (s.failedSend && s.failedSend !== lastFailed && !input.value.trim() && !images.length) {
+      input.value = s.failedSend.text;
+      images = [...s.failedSend.images];
+      renderPreview();
+      autosize();
+    }
+    lastFailed = s.failedSend;
+
     const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
-    const nodes: HTMLElement[] = [];
+    let scroll = false;
     let lastDay = "", lastRole = "";
-    const push = (m: ChatMessage | { role: "user" | "assistant"; text: string; images: string[]; at: number }, extra: string, ticks?: string) => {
+    const place = (nodes: HTMLElement[], m: { role: "user" | "assistant"; text: string; images: string[]; at: number }, extra: string, ticks?: string) => {
       const day = dayLabel(m.at);
       if (day !== lastDay) { nodes.push(el("div", "hwa-day", day)); lastDay = day; lastRole = ""; }
       nodes.push(bubble(m, `${extra} ${m.role === lastRole ? "hwa-same" : ""}`, ticks));
       lastRole = m.role;
     };
-    for (const m of s.messages) push(m, "", m.role === "user" ? "✓✓" : undefined);
-    const now = Date.now();
-    if (s.pending) push({ role: "user", text: s.pending.text, images: s.pending.images, at: now }, "hwa-pending", "✓");
-    if (s.streamingText) push({ role: "assistant", text: s.streamingText, images: [], at: now }, "hwa-streaming");
-    if (s.approval) {
-      const a = s.approval;
-      const box = el("div", "hwa-approval");
-      box.append(el("div", undefined, a.description || "O agente pediu aprovação para executar:"));
-      if (a.command) box.append(el("pre", undefined, a.command));
-      const choices = el("div", "hwa-choices");
-      for (const c of a.choices) {
-        const btn = el("button", undefined, CHOICE_LABELS[c] ?? c);
-        btn.setAttribute("data-choice", c);
-        btn.onclick = () => void conv.answerApproval(c);
-        choices.append(btn);
-      }
-      box.append(choices);
-      nodes.push(box);
+
+    const hSig = s.messages.map((m) => `${m.id}:${m.at}:${m.text.length}:${m.text.slice(-16)}`).join("|");
+    if (hSig !== historySig) {
+      historySig = hSig;
+      const nodes: HTMLElement[] = [];
+      for (const m of s.messages) place(nodes, m, "", m.role === "user" ? "✓✓" : undefined);
+      historyBox.replaceChildren(...nodes);
+      scroll = nearBottom;
+    } else {
+      const last = s.messages.at(-1);
+      lastDay = last ? dayLabel(last.at) : "";
+      lastRole = last?.role ?? "";
     }
-    list.replaceChildren(...nodes);
-    if (nearBottom || s.typing) list.scrollTop = list.scrollHeight;
+
+    const tSig = JSON.stringify([s.pending, s.streamingText, s.approval]);
+    if (tSig !== tailSig) {
+      if (s.pending && !tailSig.includes(JSON.stringify(s.pending.text))) scroll = true; // user just sent
+      tailSig = tSig;
+      const nodes: HTMLElement[] = [];
+      const now = Date.now();
+      if (s.pending) place(nodes, { role: "user", text: s.pending.text, images: s.pending.images, at: now }, "hwa-pending", "✓");
+      if (s.streamingText) place(nodes, { role: "assistant", text: s.streamingText, images: [], at: now }, "hwa-streaming");
+      if (s.approval) {
+        const a = s.approval;
+        const box = el("div", "hwa-approval");
+        box.append(el("div", undefined, a.description || "O agente pediu aprovação para executar:"));
+        if (a.command) box.append(el("pre", undefined, a.command));
+        const choices = el("div", "hwa-choices");
+        for (const c of a.choices) {
+          const btn = el("button", undefined, CHOICE_LABELS[c] ?? c);
+          btn.setAttribute("data-choice", c);
+          btn.onclick = () => void conv.answerApproval(c);
+          choices.append(btn);
+        }
+        box.append(choices);
+        nodes.push(box);
+        scroll = true;
+      }
+      tailBox.replaceChildren(...nodes);
+      scroll ||= nearBottom;
+    }
+    if (scroll) list.scrollTop = list.scrollHeight;
   }
 
   const unsubscribe = conv.subscribe(render);
@@ -200,6 +243,14 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   return {
     setTheme(t: Theme) { app.setAttribute("data-theme", t); },
     focus() { input.focus(); },
+    /** Events stopped upstream (extension key shield) are handed here instead of reaching the textarea. */
+    handleEvent(e: Event) {
+      const focused = (root as ShadowRoot).activeElement === input || (root as HTMLElement).ownerDocument?.activeElement === input;
+      if (!focused) return;
+      if (e.type === "keydown") onKeydown(e as KeyboardEvent);
+      else if (e.type === "paste") onPaste(e as ClipboardEvent);
+      else if (e.type === "input") autosize();
+    },
     destroy() { unsubscribe(); style.remove(); app.remove(); },
   };
 }

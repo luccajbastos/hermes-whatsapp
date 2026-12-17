@@ -31,6 +31,7 @@ function setup(html = WA) {
     conversation: f.conv,
     agentName: "Clipador",
     onVisibility: (v) => vis.push(v),
+    shadowMode: "open",
   });
   current = inj;
   return { ...f, inj, mounts, vis };
@@ -57,7 +58,7 @@ test("the agent contact is inserted right before the chat list", () => {
 test("clicking the contact opens the panel over the main column and mounts once", () => {
   const { mounts, vis } = setup();
   contact().click();
-  expect(panel()!.parentElement!.className).toBe("main-col");
+  expect(panel()!.parentElement).toBe(document.body); // outside WhatsApp's tree: its drop/paste handlers never see our events
   expect(panel()!.hidden).toBe(false);
   contact().click();
   expect(mounts).toHaveLength(1);
@@ -122,7 +123,7 @@ test("stop() removes everything it inserted", () => {
 test("a second injector (extension reloaded) takes over: the old one stops, no duplicate contact", async () => {
   const first = setup();
   const f2 = fakeConv();
-  const second = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f2.conv, agentName: "Clipador", onVisibility: () => {} });
+  const second = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f2.conv, agentName: "Clipador", onVisibility: () => {}, shadowMode: "open" });
   await flush();
   expect(document.querySelectorAll("#hwa-contact")).toHaveLength(1);
   first.push({ messages: [m("9", "assistant", "velho")] });
@@ -141,12 +142,65 @@ test("if something keeps removing the contact, the injector gives up instead of 
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("desisti"));
 });
 
-test("the panel is pinned to the visible box of the main column (fixed, same rect)", () => {
+const rect = (left: number, top: number, width: number, height: number) => () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} }) as DOMRect;
+
+test("the panel covers exactly the area right of the chat list, inside the WhatsApp layout", () => {
   setup();
-  const main = document.querySelector(".main-col") as HTMLElement;
-  main.getBoundingClientRect = () => ({ top: 0, left: 420, width: 900, height: 700, right: 1320, bottom: 700, x: 420, y: 0, toJSON() {} }) as DOMRect;
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1400 });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+  (document.querySelector(".layout") as HTMLElement).getBoundingClientRect = rect(0, 0, 1320, 700);
+  (document.querySelector(".side-col") as HTMLElement).getBoundingClientRect = rect(64, 0, 356, 700);
+  document.getElementById("side")!.getBoundingClientRect = rect(64, 0, 356, 700);
+  (document.querySelector(".main-col") as HTMLElement).getBoundingClientRect = rect(420, 0, 2000, 3000); // misleading column box
   contact().click();
   const p = panel()!;
   expect(p.style.position).toBe("fixed");
   expect([p.style.top, p.style.left, p.style.width, p.style.height]).toEqual(["0px", "420px", "900px", "700px"]);
+});
+
+test("I1: anchors briefly missing (another WhatsApp tab) do not make the injector give up", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  setup();
+  const side = document.getElementById("side")!;
+  const parent = side.parentElement!;
+  side.remove();
+  await flush();
+  for (let i = 0; i < 40; i++) { document.body.append(document.createElement("span")); await flush(); }
+  parent.append(side);
+  await flush();
+  expect(contact()).not.toBeNull();
+  expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("desisti"));
+});
+
+test("I7: a real chat opened by other means (#main appears/changes) hides the panel", async () => {
+  const { vis } = setup();
+  contact().click();
+  const main = document.createElement("div");
+  main.id = "main";
+  document.querySelector(".main-col")!.append(main);
+  await flush();
+  expect(panel()!.hidden).toBe(true);
+  expect(vis.at(-1)).toBe(false);
+});
+
+test("I5: by default the shadow roots are closed to page scripts", () => {
+  document.body.innerHTML = WA;
+  const f = fakeConv();
+  current = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "Clipador", onVisibility: () => {} });
+  contact().click();
+  expect(contact().shadowRoot).toBeNull();
+  expect(panel()!.shadowRoot).toBeNull();
+});
+
+test("routeEvent hands shielded events to the open panel's view only", () => {
+  document.body.innerHTML = WA;
+  const handled: string[] = [];
+  const f = fakeConv();
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent: (e: Event) => handled.push(e.type) })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {}, shadowMode: "open" });
+  current = inj;
+  inj.routeEvent(new KeyboardEvent("keydown"));
+  expect(handled).toEqual([]);
+  contact().click();
+  inj.routeEvent(new KeyboardEvent("keydown"));
+  expect(handled).toEqual(["keydown"]);
 });

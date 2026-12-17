@@ -1,7 +1,7 @@
 import type { Conversation, ViewState } from "../../core/conversation";
 import { makeAvatar } from "../../ui/avatar";
 import type { mountChatView } from "../../ui/chatView";
-import { detectTheme, findAnchors, type Anchors } from "./selectors";
+import { detectTheme, findAnchors, mainArea, type Anchors } from "./selectors";
 
 export type InjectorDeps = {
   mount: typeof mountChatView;
@@ -9,6 +9,8 @@ export type InjectorDeps = {
   agentName: string;
   avatarUrl?: string;
   onVisibility(visible: boolean): void;
+  /** "closed" (default) keeps page scripts out of the transcript and controls; tests use "open". */
+  shadowMode?: ShadowRootMode;
 };
 
 const CONTACT_CSS = `
@@ -45,12 +47,16 @@ const timeLabel = (ms: number) => {
 };
 const warn = (msg: string, e?: unknown) => (e === undefined ? console.warn(`[hermes-wa] ${msg}`) : console.warn(`[hermes-wa] ${msg}`, e));
 
-export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void } {
+export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void; routeEvent(e: Event): void } {
+  const win = doc.defaultView!;
+  const mode = deps.shadowMode ?? "closed";
   let anchors: Anchors | null = null;
   let contact: HTMLElement | null = null;
+  let contactRoot: ShadowRoot | null = null;
   let panel: HTMLElement | null = null;
   let view: ReturnType<typeof mountChatView> | null = null;
   let open = false;
+  let mainAtOpen: Element | null = null;
   let unread = 0;
   let seenAssistant: Set<string> | null = null;
   let theme = detectTheme(doc);
@@ -58,34 +64,32 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
   // An orphaned copy (extension reloaded without reloading the tab) would fight this one: stop it.
   doc.dispatchEvent(new CustomEvent(TAKEOVER));
 
-  // contact row (own shadow root so WhatsApp CSS can't touch it)
   const makeContact = () => {
     const host = doc.createElement("div");
     host.id = "hwa-contact";
-    const root = host.attachShadow({ mode: "open" });
+    const root = host.attachShadow({ mode });
     const style = doc.createElement("style");
     style.textContent = CONTACT_CSS;
     const wrap = doc.createElement("div");
     wrap.className = `wrap ${theme}`;
     wrap.innerHTML = `<div class="row"><div class="body"><div class="top"><span class="name"></span><span class="tag">IA</span><span class="time"></span></div><div class="bottom"><span class="hwa-preview-text"></span><span class="hwa-unread" hidden></span></div></div></div>`;
-    const row = wrap.querySelector(".row")!;
-    row.prepend(makeAvatar(deps.agentName, deps.avatarUrl));
+    wrap.querySelector(".row")!.prepend(makeAvatar(deps.agentName, deps.avatarUrl));
     wrap.querySelector(".name")!.textContent = deps.agentName;
     root.append(style, wrap);
     host.addEventListener("click", (e) => { e.stopPropagation(); show(); });
+    contactRoot = root;
     return host;
   };
 
   const renderContact = (s: ViewState = deps.conversation.state()) => {
-    const root = contact?.shadowRoot;
+    const root = contactRoot;
     if (!root) return;
-    const wrap = root.querySelector(".wrap")!;
-    wrap.className = `wrap ${theme}`;
-    root.querySelector(".row")!.classList.toggle("open", open);
-    root.querySelector(".row")!.classList.toggle("unread", unread > 0);
+    root.querySelector(".wrap")!.className = `wrap ${theme}`;
+    const row = root.querySelector(".row")!;
+    row.classList.toggle("open", open);
+    row.classList.toggle("unread", unread > 0);
     const last = s.messages.at(-1);
-    const preview = s.typing ? (s.toolStatus ?? "digitando…") : last ? last.text.replace(/\s+/g, " ") : "";
-    root.querySelector(".hwa-preview-text")!.textContent = preview;
+    root.querySelector(".hwa-preview-text")!.textContent = s.typing ? (s.toolStatus ?? "digitando…") : last ? last.text.replace(/\s+/g, " ") : "";
     root.querySelector(".time")!.textContent = last ? timeLabel(last.at) : "";
     const badge = root.querySelector<HTMLElement>(".hwa-unread")!;
     badge.hidden = unread === 0;
@@ -93,44 +97,49 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
   };
 
   let resizeObs: ResizeObserver | null = null;
-  // Pin the panel to the VISIBLE box of the right-hand column (its DOM box can be taller than the window).
   function placePanel() {
     if (!panel || !anchors) return;
-    const r = anchors.mainHost.getBoundingClientRect();
-    const vh = doc.defaultView?.innerHeight || r.height;
-    const top = Math.max(0, r.top);
-    const height = Math.max(0, Math.min(r.bottom, vh || r.bottom) - top) || r.height;
-    Object.assign(panel.style, { top: `${top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${height}px` });
+    const b = mainArea(anchors, win);
+    Object.assign(panel.style, { top: `${b.top}px`, left: `${b.left}px`, width: `${b.width}px`, height: `${b.height}px` });
   }
   const onWinResize = () => placePanel();
 
+  // The panel lives on <body>, outside WhatsApp's tree, and swallows events so that WhatsApp's
+  // drop/paste/key handlers (e.g. on the chat still open underneath) never act on them.
+  const SWALLOW = ["paste", "drop", "dragenter", "dragover", "keydown", "keyup", "keypress", "input", "beforeinput", "copy", "cut"];
+  const swallow = (e: Event) => {
+    e.stopPropagation();
+    if (e.type === "drop" || e.type === "dragover") e.preventDefault();
+  };
+
   function ensurePanel(): HTMLElement | null {
     if (!anchors) return null;
-    if (panel && anchors.mainHost.contains(panel)) return panel;
-    panel?.remove();
+    if (panel?.isConnected) return panel;
     view?.destroy();
     view = null;
-    const host = anchors.mainHost;
     panel = doc.createElement("div");
     panel.id = "hwa-panel";
     panel.style.cssText = "position:fixed;z-index:1000;";
-    const root = panel.attachShadow({ mode: "open" });
-    host.append(panel);
+    for (const t of SWALLOW) panel.addEventListener(t, swallow);
+    const root = panel.attachShadow({ mode });
+    doc.body.append(panel);
     view = deps.mount(root, deps.conversation, { agentName: deps.agentName, avatarUrl: deps.avatarUrl, theme });
-    placePanel();
     resizeObs?.disconnect();
     resizeObs = typeof ResizeObserver === "function" ? new ResizeObserver(placePanel) : null;
-    resizeObs?.observe(host);
+    resizeObs?.observe(anchors.side);
     return panel;
   }
 
   function show() {
     try {
+      const a = findAnchors(doc); // re-resolve: WhatsApp may have re-rendered since the last attach
+      if (a) anchors = a;
       const p = ensurePanel();
       if (!p) return;
       placePanel();
       p.hidden = false;
       open = true;
+      mainAtOpen = doc.getElementById("main");
       unread = 0;
       renderContact();
       view?.focus();
@@ -146,14 +155,10 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     deps.onVisibility(false);
   }
 
-  const onListClick = (e: Event) => {
-    if (open && anchors?.sidePane.contains(e.target as Node)) hide();
-  };
+  const onListClick = (e: Event) => { if (open && anchors?.sidePane.contains(e.target as Node)) hide(); };
   const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && open) hide(); };
 
-  function attach(): boolean {
-    const a = findAnchors(doc);
-    if (!a) { detach(); return false; }
+  function attach(a: Anchors) {
     if (anchors?.sidePane !== a.sidePane) {
       anchors?.sidePane.removeEventListener("click", onListClick, true);
       a.sidePane.addEventListener("click", onListClick, true);
@@ -161,9 +166,8 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     anchors = a;
     if (!contact) contact = makeContact();
     if (contact.nextElementSibling !== a.sidePane) a.sidePane.before(contact);
-    if (open && panel && !a.mainHost.contains(panel)) ensurePanel();
+    if (open) placePanel();
     renderContact();
-    return true;
   }
 
   function detach() {
@@ -198,12 +202,24 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     const t = detectTheme(doc);
     if (t !== theme) { theme = t; view?.setTheme(t); renderContact(); }
   });
+
   let reattachTimes: number[] = [];
   const observer = new MutationObserver(() => {
     if (stopped) return;
     try {
-      const needs = !contact?.isConnected || !anchors?.sidePane.isConnected || (contact && contact.nextElementSibling !== anchors?.sidePane);
-      if (!needs) return;
+      if (open) {
+        const main = doc.getElementById("main");
+        if (main && main !== mainAtOpen) hide(); // a real chat was opened some other way
+      }
+      const pane = doc.getElementById("pane-side");
+      if (contact?.isConnected && contact.nextElementSibling === pane && anchors?.sidePane === pane) return; // cheap common case
+      if (!pane) {
+        // WhatsApp is showing another screen (Status, Channels, …): step aside without counting.
+        if (contact?.isConnected || panel) detach();
+        return;
+      }
+      const a = findAnchors(doc);
+      if (!a) return;
       const now = Date.now();
       reattachTimes = reattachTimes.filter((t) => now - t < 10_000);
       reattachTimes.push(now);
@@ -212,34 +228,38 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
         api.stop();
         return;
       }
-      attach();
+      attach(a);
     } catch (e) { fail("falha ao reencaixar", e); }
   });
 
   try {
-    if (!attach()) warn("não encontrei a lista de conversas do WhatsApp (#side/#pane-side); nada foi alterado");
+    const a = findAnchors(doc);
+    if (a) attach(a);
+    else warn("não encontrei a lista de conversas do WhatsApp (#side/#pane-side); nada foi alterado");
   } catch (e) { fail("falha ao encaixar no WhatsApp", e); }
   observer.observe(doc.body, { childList: true, subtree: true });
   themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
   themeObserver.observe(doc.body, { attributes: true, attributeFilter: ["class", "style"] });
   doc.addEventListener("keydown", onKey);
-  doc.defaultView?.addEventListener("resize", onWinResize);
+  win.addEventListener("resize", onWinResize);
   const onTakeover = () => api.stop();
   doc.addEventListener(TAKEOVER, onTakeover);
 
   const api = {
+    routeEvent(e: Event) { if (open) view?.handleEvent?.(e); },
     stop() {
       if (stopped) return;
-      doc.removeEventListener(TAKEOVER, onTakeover);
       stopped = true;
+      doc.removeEventListener(TAKEOVER, onTakeover);
       observer.disconnect();
       themeObserver.disconnect();
       unsubscribe();
       doc.removeEventListener("keydown", onKey);
-      doc.defaultView?.removeEventListener("resize", onWinResize);
+      win.removeEventListener("resize", onWinResize);
       resizeObs?.disconnect();
       detach();
       contact = null;
+      contactRoot = null;
     },
   };
   return api;

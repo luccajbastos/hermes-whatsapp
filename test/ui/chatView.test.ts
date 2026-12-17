@@ -116,3 +116,41 @@ test("setTheme switches the theme attribute; destroy unsubscribes and clears", (
   push({ error: "x" });
   expect(root.querySelector(".hwa-app")).toBeNull();
 });
+
+test("I3: a failed send is put back in the empty composer", () => {
+  const { root, push } = mount();
+  push({ failedSend: { text: "não foi", images: [] }, error: "Sem conexão" });
+  expect(root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!.value).toBe("não foi");
+});
+
+test("I3: a failed send does not overwrite what the user is already typing", () => {
+  const { root, push } = mount();
+  const ta = root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
+  ta.value = "novo texto";
+  push({ failedSend: { text: "velho", images: [] } });
+  expect(ta.value).toBe("novo texto");
+});
+
+test("I6: history bubbles are not rebuilt when only the status changes", () => {
+  const msgs = [{ id: "1", role: "user" as const, text: "oi", images: [], at: 0 }];
+  const { root, push } = mount({ messages: msgs });
+  const first = root.querySelector(".hwa-msg");
+  push({ typing: true, toolStatus: "usando: terminal" });
+  push({ messages: [...msgs] }); // same content, new array (every 30 s refresh)
+  expect(root.querySelector(".hwa-msg")).toBe(first);
+});
+
+test("handleEvent: Enter routed from outside sends; Shift+Enter is left to the browser", () => {
+  const { root, calls, view } = mount();
+  const ta = root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
+  ta.focus();
+  ta.value = "via escudo";
+  const shiftEnter = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, cancelable: true });
+  view.handleEvent(shiftEnter);
+  expect(shiftEnter.defaultPrevented).toBe(false);
+  expect(calls.send).toBeUndefined();
+  const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+  view.handleEvent(enter);
+  expect(enter.defaultPrevented).toBe(true);
+  expect(calls.send[0]).toEqual(["via escudo", []]);
+});
