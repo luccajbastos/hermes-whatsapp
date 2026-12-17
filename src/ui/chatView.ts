@@ -54,7 +54,6 @@ const DICTATION_CSS = `
 .hwa-rec { display: flex; align-items: center; gap: 6px; }
 .hwa-rec-time { font-variant-numeric: tabular-nums; font-size: 14px; }
 .hwa-rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; animation: hwa-rec-blink 1s infinite; }
-.hwa-mic.hwa-recording { color: #e5484d !important; opacity: 1 !important; }
 @keyframes hwa-rec-blink { 50% { opacity: .2; } }
 @media (prefers-reduced-motion: reduce) { .hwa-rec-dot { animation: none; } }
 `;

@@ -48,6 +48,7 @@ export const CHAT_CSS = `
 .hwa-btn { background: none; border: 0; color: var(--hwa-muted); width: 42px; height: 42px; margin: 5px 0; border-radius: 50%; cursor: pointer; font-size: 22px; display: grid; place-items: center; }
 .hwa-btn:hover { background: rgba(0,0,0,.05); }
 .hwa-send { color: var(--hwa-accent); }
+.hwa-mic.hwa-recording { color: #e5484d; }
 .hwa-quote { display: flex; align-items: flex-start; gap: 8px; padding: 6px 16px 0; background: var(--hwa-header); flex: none; }
 .hwa-quote[hidden] { display: none; }
 .hwa-quote-body { flex: 1; min-width: 0; border-left: 4px solid #06cf9c; border-radius: 6px; padding: 6px 10px; background: var(--hwa-input); max-height: 96px; overflow: auto; }

@@ -38,6 +38,9 @@ ${P} .hwa-sub { font-size: 13px; line-height: 20px; opacity: .7; white-space: no
 ${P} .hwa-error { background: rgba(234, 0, 56, .16); padding: 8px 16px; font-size: 13px; position: relative; z-index: 1; }
 ${P} .hwa-btn { background: none; border: 0; padding: 8px; margin: 0 2px; color: inherit; opacity: .75; cursor: pointer; display: grid; place-items: center; border-radius: 50%; }
 ${P} .hwa-btn:hover { opacity: 1; }
+/* the mic, as in WhatsApp: a green circle (the button slot would hand it a dark colour on a dark background) */
+${P} .hwa-btn.hwa-mic { background: #21c063; color: #0b141a; opacity: 1; width: 40px; height: 40px; padding: 0; }
+${P} .hwa-btn.hwa-mic.hwa-recording { background: #e5484d; color: #fff; }
 ${P} textarea.hwa-input { display: block; width: 100%; box-sizing: border-box; background: transparent; border: 0; outline: 0; resize: none; color: inherit; font: inherit; line-height: 20px; max-height: 120px; padding: 9px 0; margin: 0; }
 ${P} .hwa-ticks { margin-left: 3px; font-size: 11px; letter-spacing: -3px; color: #53bdeb; }
 ${P} .hwa-pending .hwa-ticks { color: inherit; opacity: .6; }

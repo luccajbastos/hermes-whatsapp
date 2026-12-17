@@ -111,3 +111,11 @@ test("live bug: WhatsApp overlays the header info block, so a click on the block
   expect(n).toBe(1);
   expect(info.style.cursor).toBe("pointer");
 });
+
+test("the mic is a green circle with a dark icon, red with a white icon while recording (never inherits the slot's dark colour)", () => {
+  const rule = (sel: string) => waSkin.css.split("}").find((r) => r.split("{")[0].trim().endsWith(sel)) ?? "";
+  expect(rule(".hwa-mic")).toMatch(/background:\s*#21c063/);
+  expect(rule(".hwa-mic")).toMatch(/color:\s*#0b141a/);
+  expect(rule(".hwa-mic.hwa-recording")).toMatch(/background:\s*#e5484d/);
+  expect(rule(".hwa-mic.hwa-recording")).toMatch(/color:\s*#fff/);
+});
