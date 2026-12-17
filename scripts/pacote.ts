@@ -31,7 +31,7 @@ writeFileSync(opts, readFileSync(opts, "utf8").replace(/https:\/\/hermes\.tail9f
 const BOM = "\uFEFF"; // PowerShell 5 e o Bloco de Notas leem os acentos certo
 writeFileSync(join(stage, "LEIA-ME.txt"), BOM + leiaMe({ cliente: values.cliente, agente: values.agente, url: agent.url, versao }).replace(/\n/g, "\r\n"));
 writeFileSync(join(stage, "instalar.ps1"), BOM + readFileSync("pacote/instalar.ps1", "utf8").replace(/\r?\n/g, "\r\n"));
-cpSync("pacote/instalar.cmd", join(stage, "instalar.cmd"));
+writeFileSync(join(stage, "instalar.cmd"), readFileSync("pacote/instalar.cmd", "utf8").replace(/\r?\n/g, "\r\n"));
 
 // 3. zip
 const zip = resolve("dist/pacotes", zipName(values.cliente, versao));

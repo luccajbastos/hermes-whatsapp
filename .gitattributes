@@ -1,1 +1,2 @@
-* text=auto eol=lf
+pacote/*.cmd text eol=crlf
+pacote/*.ps1 text eol=crlf
