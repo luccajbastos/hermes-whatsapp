@@ -3,9 +3,10 @@ export function initials(name: string): string {
   return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 }
 
-export function makeAvatar(name: string, url?: string, className = "hwa-avatar"): HTMLElement {
+export function makeAvatar(name: string, url?: string, className = "hwa-avatar", color?: string): HTMLElement {
   const el = document.createElement("div");
   el.className = className;
+  if (color) el.style.background = color;
   if (url) {
     const img = document.createElement("img");
     img.src = url;

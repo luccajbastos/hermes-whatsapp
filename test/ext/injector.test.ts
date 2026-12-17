@@ -334,3 +334,31 @@ test("a takeover for agent A leaves agent B running", () => {
   expect(contact("b")).not.toBeNull();
   expect(document.querySelectorAll(".hwa-contact")).toHaveLength(2);
 });
+
+function setupColored(color?: string) {
+  document.body.innerHTML = WA;
+  const f = fakeConv();
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "Clipador", agentId: "a", order: 0, color, onVisibility: () => {} });
+  current.push(inj);
+  contact().click();
+  return panel()!;
+}
+
+test("an agent color goes on its panel as WhatsApp's incoming-bubble color, with readable text", () => {
+  const p = setupColored("#f5e6a8");
+  expect(p.dataset.hwaColor).toBe("#f5e6a8");
+  expect(p.style.getPropertyValue("--WDS-systems-bubble-surface-incoming")).toBe("#f5e6a8");
+  expect(p.style.getPropertyValue("--hwa-in-text")).toBe("#111b21");
+});
+
+test("no color leaves WhatsApp's default bubbles", () => {
+  const p = setupColored(undefined);
+  expect(p.dataset.hwaColor).toBeUndefined();
+  expect(p.style.getPropertyValue("--WDS-systems-bubble-surface-incoming")).toBe("");
+});
+
+test("the contact's avatar and IA tag use the agent color", () => {
+  setupColored("#2b5278");
+  expect((contact().querySelector(".hwa-avatar") as HTMLElement).style.background).toContain("rgb(43, 82, 120)");
+  expect((contact().querySelector(".hwa-tag") as HTMLElement).style.background).toContain("rgb(43, 82, 120)");
+});

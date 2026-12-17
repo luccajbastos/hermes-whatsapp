@@ -6,7 +6,7 @@ import { CHAT_CSS } from "./styles";
 import { formatForward, type ForwardedMessage } from "../ext/wa/messages";
 
 export type Theme = "light" | "dark";
-export type ChatViewOptions = { agentName: string; avatarUrl?: string; theme: Theme; headerActions?: HTMLElement[] };
+export type ChatViewOptions = { agentName: string; avatarUrl?: string; theme: Theme; headerActions?: HTMLElement[]; color?: string };
 
 const CHOICE_LABELS: Record<string, string> = {
   once: "Aprovar uma vez",
@@ -150,7 +150,7 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   const sendBtn = el("button", "hwa-btn hwa-send", "➤");
   sendBtn.title = "Enviar";
   const { app, scroller: list, rows } = skin.layout(
-    { avatar: makeAvatar(opts.agentName, opts.avatarUrl), name, sub, actions: opts.headerActions ?? [], errorSlot, quoteBox, preview, attach, file, input, stopBtn, sendBtn },
+    { avatar: makeAvatar(opts.agentName, opts.avatarUrl, "hwa-avatar", opts.color), name, sub, actions: opts.headerActions ?? [], errorSlot, quoteBox, preview, attach, file, input, stopBtn, sendBtn },
     opts,
   );
   root.append(style, app);

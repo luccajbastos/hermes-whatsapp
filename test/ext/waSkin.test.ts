@@ -77,3 +77,23 @@ test("each bubble reserves room for the time at the end of the text, like WhatsA
   expect(spacer.getAttribute("aria-hidden")).toBe("true");
   expect(host.querySelector(".hwa-in .hwa-text")!.textContent).toBe("olá");
 });
+
+test("agent color rules touch only the agent's (incoming) bubbles, never the user's green ones", async () => {
+  const { waSkin: skin } = await import("../../src/ext/wa/waSkin");
+  const rules = skin.css.split("}").filter((r) => r.includes("[data-hwa-color]"));
+  expect(rules.length).toBeGreaterThan(0);
+  for (const r of rules) {
+    expect(r).not.toContain("hwa-out");
+    expect(r).toMatch(/hwa-in|tail-in/);
+  }
+});
+
+test("the header avatar takes the agent color", () => {
+  const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null } as ViewState;
+  const conv = { state: () => s, subscribe: () => () => {}, refresh: async () => {}, send: async () => {}, resume: async () => {}, answerApproval: async () => {}, stop: async () => {} } as Conversation;
+  const host = document.createElement("div");
+  host.className = "hwa-panel";
+  document.body.append(host);
+  mountChatView(host, conv, { agentName: "Clipador", theme: "dark", color: "#2b5278" }, waSkin);
+  expect((host.querySelector(".hwa-avatar") as HTMLElement).style.background).toContain("rgb(43, 82, 120)");
+});

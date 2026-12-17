@@ -2,6 +2,7 @@ import type { Conversation, ViewState } from "../../core/conversation";
 import { makeAvatar } from "../../ui/avatar";
 import type { mountChatView } from "../../ui/chatView";
 import { setShown } from "./show";
+import { textOn } from "../config";
 import { WA } from "./waClasses";
 import { chatName, formatForward, type ForwardedMessage } from "./messages";
 import { detectTheme, findAnchors, mainArea, type Anchors } from "./selectors";
@@ -15,6 +16,8 @@ export type InjectorDeps = {
   agentId: string;
   /** position among the agent contacts (settings order) */
   order: number;
+  /** #rrggbb for the agent's bubbles, avatar and tag; absent = WhatsApp default */
+  color?: string;
   onVisibility(visible: boolean): void;
   /** called each time the panel is shown (e.g. to copy WhatsApp's current wallpaper) */
   onShow?(panel: HTMLElement): void;
@@ -87,12 +90,14 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     const frame = mk("div", WA.cellFrame);
     const avatarCol = mk("div", "x78zum5");
     const avatarSlot = mk("div", WA.cellAvatarCol);
-    avatarSlot.append(makeAvatar(deps.agentName, deps.avatarUrl));
+    avatarSlot.append(makeAvatar(deps.agentName, deps.avatarUrl, "hwa-avatar", deps.color));
     avatarCol.append(avatarSlot);
     const main = mk("div", WA.cellMain);
     const top = mk("div", WA.cellTop);
     const title = mk("div", WA.cellTitle);
-    title.append(mk("span", `${WA.cellTitleText} hwa-name`, deps.agentName), mk("span", "hwa-tag", "IA"));
+    const tag = mk("span", "hwa-tag", "IA");
+    if (deps.color) { tag.style.background = deps.color; tag.style.color = textOn(deps.color); }
+    title.append(mk("span", `${WA.cellTitleText} hwa-name`, deps.agentName), tag);
     const time = mk("div", WA.cellTime);
     time.append(mk("span", `${WA.cellTimeText} hwa-time`));
     top.append(title, time);
@@ -145,9 +150,14 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     panel.id = `hwa-panel-${deps.agentId}`;
     panel.className = "hwa-panel";
     panel.style.cssText = "position:fixed;z-index:1000;";
+    if (deps.color) {
+      panel.dataset.hwaColor = deps.color;
+      panel.style.setProperty("--WDS-systems-bubble-surface-incoming", deps.color);
+      panel.style.setProperty("--hwa-in-text", textOn(deps.color));
+    }
     for (const t of SWALLOW) panel.addEventListener(t, swallow);
     doc.body.append(panel);
-    view = deps.mount(panel, deps.conversation, { agentName: deps.agentName, avatarUrl: deps.avatarUrl, theme });
+    view = deps.mount(panel, deps.conversation, { agentName: deps.agentName, avatarUrl: deps.avatarUrl, theme, color: deps.color });
     resizeObs?.disconnect();
     resizeObs = typeof ResizeObserver === "function" ? new ResizeObserver(placePanel) : null;
     resizeObs?.observe(anchors.side);

@@ -25,6 +25,10 @@ const icon = (b: HTMLButtonElement, svg: string) => { b.textContent = ""; b.inse
 
 const P = ".hwa-panel";
 const CSS = `
+/* agent color (set by the injector): only the agent's bubbles, the user's stay green */
+${P}[data-hwa-color] .hwa-in [data-icon="tail-in"] { color: var(--WDS-systems-bubble-surface-incoming); }
+${P}[data-hwa-color] .hwa-in .selectable-text, ${P}[data-hwa-color] .hwa-in .hwa-text { color: var(--hwa-in-text); }
+${P}[data-hwa-color] .hwa-in .hwa-time { color: var(--hwa-in-text); opacity: .75; }
 ${P} [hidden] { display: none !important; }
 ${P} .hwa-app { height: 100%; position: relative; }
 ${P} .hwa-avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: #25a18e; color: #fff; font-weight: 600; flex: none; }
