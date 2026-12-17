@@ -11,14 +11,9 @@ Para usar, o PC e o celular precisam estar na Tailscale.
 3. A tela de opções abre sozinha. Cole a chave do clipador e clique em **Testar conexão** e depois em **Salvar**.
 4. Recarregue o WhatsApp Web. O contato "Clipador" aparece no topo da lista.
 
-### Encaminhar mensagens ao agente
+### Comentar mensagens com o agente
 
-Numa conversa real, passe o mouse sobre uma mensagem de texto. Aparecem dois botões:
-
-- **↪ Clipador**: encaminha a mensagem na hora, com quem mandou, a conversa e a hora.
-- **💬 Comentar**: abre o painel com a mensagem citada acima do campo. Escreva o comentário e envie; os dois vão juntos. O ✕ cancela.
-
-Só texto por enquanto (figurinhas, fotos e áudios não aparecem com os botões).
+Numa conversa real, abra o menu ∨ de uma mensagem de texto (ou clique com o botão direito) e escolha **Comentar com o Clipador**. A conversa do agente abre com a mensagem citada acima do campo; escreva o comentário e envie, os dois vão juntos. O ✕ cancela. Só texto por enquanto.
 
 Para ler a chave na VPS:
 ```

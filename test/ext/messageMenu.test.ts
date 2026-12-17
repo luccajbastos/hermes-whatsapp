@@ -23,15 +23,15 @@ function setup() {
 }
 const labels = (menu: HTMLElement) => [...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.getAttribute("aria-label"));
 
-test("the message ∨ menu gets the two agent items right after Forward, looking like the native ones", async () => {
+test("the message ∨ menu gets only 'Comentar com o agente' right after Forward (no direct forward), looking like the native ones", async () => {
   setup();
   const menu = openNativeMenu(".msg-a-menu");
   await flush();
-  expect(labels(menu)).toEqual(["Reply", "Copy", "React", "Forward", "Encaminhar ao Clipador", "Comentar com o Clipador", "Pin", "Delete"]);
+  expect(labels(menu)).toEqual(["Reply", "Copy", "React", "Forward", "Comentar com o Clipador", "Pin", "Delete"]);
   const fwd = menu.querySelector('[aria-label="Forward"]')!;
-  const ours = menu.querySelector('[aria-label="Encaminhar ao Clipador"]')!;
+  const ours = menu.querySelector('[aria-label="Comentar com o Clipador"]')!;
   expect(ours.className).toBe(fwd.className);
-  expect(ours.textContent).toBe("Encaminhar ao Clipador");
+  expect(ours.textContent).toBe("Comentar com o Clipador");
   expect(ours.querySelector("svg")).not.toBeNull();
 });
 
@@ -49,19 +49,19 @@ test("right-click on a message (context menu) works the same way", async () => {
   document.querySelector('[data-id="3EB0BBB"] span span')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
   const menu = openNativeMenu(null);
   await flush();
-  (menu.querySelector('[aria-label="Encaminhar ao Clipador"]') as HTMLElement).click();
-  expect(calls[0]).toEqual(["+55 69 9999-0000", "sim", "send"]);
+  (menu.querySelector('[aria-label="Comentar com o Clipador"]') as HTMLElement).click();
+  expect(calls[0]).toEqual(["+55 69 9999-0000", "sim", "comment"]);
 });
 
 test("no items for messages without text, nor for menus that are not about a message", async () => {
   setup();
   const m1 = openNativeMenu(".msg-c-menu");
   await flush();
-  expect(labels(m1)).not.toContain("Encaminhar ao Clipador");
+  expect(labels(m1)).not.toContain("Comentar com o Clipador");
   m1.parentElement!.remove();
   const m2 = openNativeMenu(".chat-a"); // a chat-list menu
   await flush();
-  expect(labels(m2)).not.toContain("Encaminhar ao Clipador");
+  expect(labels(m2)).not.toContain("Comentar com o Clipador");
 });
 
 test("the same menu is never filled twice", async () => {
@@ -70,7 +70,7 @@ test("the same menu is never filled twice", async () => {
   await flush();
   menu.append(document.createElement("span")); // WhatsApp re-renders inside the menu
   await flush();
-  expect(labels(menu).filter((l) => l === "Encaminhar ao Clipador")).toHaveLength(1);
+  expect(labels(menu).filter((l) => l === "Comentar com o Clipador")).toHaveLength(1);
 });
 
 test("real WhatsApp: the menu shows up empty and gets its items a moment later (and the reaction bar is also a 'menu')", async () => {
@@ -85,11 +85,11 @@ test("real WhatsApp: the menu shows up empty and gets its items a moment later (
   const menu = wrap.querySelector('[role="menu"]') as HTMLElement;
   menu.innerHTML = ["Reply", "Copy", "Forward", "Delete"].map(ITEM).join("");
   await flush();
-  expect(labels(menu)).toEqual(["Reply", "Copy", "Forward", "Encaminhar ao Clipador", "Comentar com o Clipador", "Delete"]);
+  expect(labels(menu)).toEqual(["Reply", "Copy", "Forward", "Comentar com o Clipador", "Delete"]);
   expect(bucket.querySelector(".reactions [data-hwa]")).toBeNull();
 });
 
-test("a menu that the two new items push past the bottom of the window is moved up into view", async () => {
+test("a menu that the new item pushes past the bottom of the window is moved up into view", async () => {
   setup();
   Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
   document.querySelector(".msg-a-menu")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
