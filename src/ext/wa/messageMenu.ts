@@ -61,6 +61,16 @@ export function startMessageMenu(doc: Document, deps: MessageMenuDeps): { stop()
     return item;
   };
 
+  /** WhatsApp placed the menu before our two items made it taller: move it up if it now overflows. */
+  const keepInView = (menu: HTMLElement) => {
+    const r = menu.getBoundingClientRect();
+    const over = Math.min(r.bottom - win.innerHeight + 8, r.top - 8);
+    if (over <= 0) return;
+    let box: HTMLElement | null = menu;
+    while (box && box !== doc.body && !/fixed|absolute/.test(win.getComputedStyle(box).position)) box = box.parentElement;
+    (box && box !== doc.body ? box : menu).style.translate = `0px -${Math.round(over)}px`;
+  };
+
   const fill = (menu: HTMLElement) => {
     // WhatsApp mounts the menu first and its items a moment later; the reaction bar is a
     // role=menu without menu items. Only a menu that has items is settled.
@@ -74,6 +84,7 @@ export function startMessageMenu(doc: Document, deps: MessageMenuDeps): { stop()
     const a = makeItem(forward, `Encaminhar ao ${deps.agentName}`, ICON_SEND, "send", msg, menu);
     const b = makeItem(forward, `Comentar com o ${deps.agentName}`, ICON_COMMENT, "comment", msg, menu);
     forward.after(a, b);
+    keepInView(menu);
   };
 
   const observer = new MutationObserver(() => {

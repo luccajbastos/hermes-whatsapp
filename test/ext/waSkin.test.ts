@@ -30,7 +30,7 @@ test("the chat is drawn with WhatsApp's own classes (column, header, bubbles, te
   const inc = host.querySelector(".hwa-msg.hwa-in")!;
   expect(has(out.querySelector(`[class="${WA.bubbleOut}"]`), WA.bubbleOut)).toBe(true);
   expect(has(inc.querySelector(`[class="${WA.bubbleIn}"]`), WA.bubbleIn)).toBe(true);
-  expect(has(inc.querySelector(".hwa-text"), WA.text)).toBe(true);
+  expect(has(inc.querySelector(".hwa-text")!.parentElement, WA.text)).toBe(true);
   expect(inc.querySelector('[data-icon="tail-in"] svg')).not.toBeNull();
   expect(has(host.querySelector("footer"), WA.footer)).toBe(true);
 });
@@ -64,4 +64,15 @@ test("wallpaper: hidden until a real chat's doodle mask is known, then copied (a
   const host2 = mountWa({});
   syncWallpaper(document, host2);
   expect(host2.querySelector<HTMLElement>("[data-hwa-wallpaper]")!.getAttribute("style")).toContain("doodle.png");
+});
+
+test("each bubble reserves room for the time at the end of the text, like WhatsApp (without changing the text)", () => {
+  const host = mountWa({ messages: [{ id: "1", role: "assistant", text: "olá", images: [], at: new Date(2026, 11, 16, 9, 5).getTime() }] });
+  const spacer = host.querySelector(".hwa-in .hwa-time-spacer") as HTMLElement;
+  expect(spacer.parentElement!.classList.contains("selectable-text")).toBe(true);
+  expect(host.querySelector(".hwa-in .hwa-time")!.closest("." + WA.textPadIn.split(" ").at(-1))).not.toBeNull();
+  expect(spacer).not.toBeNull();
+  expect(spacer.textContent).toBe("09:05");
+  expect(spacer.getAttribute("aria-hidden")).toBe("true");
+  expect(host.querySelector(".hwa-in .hwa-text")!.textContent).toBe("olá");
 });

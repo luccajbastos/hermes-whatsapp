@@ -88,3 +88,18 @@ test("real WhatsApp: the menu shows up empty and gets its items a moment later (
   expect(labels(menu)).toEqual(["Reply", "Copy", "Forward", "Encaminhar ao Clipador", "Comentar com o Clipador", "Delete"]);
   expect(bucket.querySelector(".reactions [data-hwa]")).toBeNull();
 });
+
+test("a menu that the two new items push past the bottom of the window is moved up into view", async () => {
+  setup();
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+  document.querySelector(".msg-a-menu")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  const wrap = document.createElement("div");
+  wrap.style.position = "fixed";
+  wrap.innerHTML = '<div role="menu"></div>';
+  document.getElementById("wa-popovers-bucket")!.append(wrap);
+  const menu = wrap.querySelector('[role="menu"]') as HTMLElement;
+  menu.getBoundingClientRect = () => ({ top: 600, bottom: 980, left: 0, right: 200, width: 200, height: 380, x: 0, y: 600, toJSON() {} }) as DOMRect;
+  menu.innerHTML = ["Reply", "Forward", "Delete"].map(ITEM).join("");
+  await flush();
+  expect(wrap.style.translate).toBe("0px -88px"); // 980 - 900 + 8 px margin
+});

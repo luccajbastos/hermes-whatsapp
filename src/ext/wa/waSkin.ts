@@ -128,10 +128,18 @@ export const waSkin: ChatSkin = {
     for (const src of m.images) { const img = el("img", "hwa-img"); img.src = src; textPad.append(img); }
     const copyable = el("div", "copyable-text");
     const textWrap = el("div", WA.textWrap);
-    const text = el("span", `${WA.text} hwa-text`);
-    text.setAttribute("dir", "auto");
+    // WhatsApp: span.selectable-text holds the text and, at its end, an invisible copy of the time
+    const textBox = el("span", WA.text);
+    textBox.setAttribute("dir", "auto");
+    const text = el("span", "hwa-text");
     text.append(renderMarkdown(m.text));
-    textWrap.append(text);
+    const spacer = el("span", `${WA.timeSpacer} hwa-time-spacer`);
+    spacer.setAttribute("aria-hidden", "true");
+    spacer.style.visibility = "hidden";
+    spacer.append(el("span", WA.timeSpacerTicks), el("span", WA.timeSpacerText, hhmm(m.at)));
+    if (ticks) spacer.append(el("span", WA.timeSpacerText, ticks));
+    textBox.append(text, spacer);
+    textWrap.append(textBox);
     copyable.append(textWrap);
     textPad.append(copyable);
     const metaParent = el("div", incoming ? WA.metaParentIn : WA.metaParentOut);
@@ -141,7 +149,8 @@ export const waSkin: ChatSkin = {
     meta.append(timeWrap);
     if (ticks) meta.append(el("span", "hwa-ticks", ticks));
     metaParent.append(meta);
-    inner2.append(textPad, metaParent);
+    textPad.append(metaParent); // the (absolute) time lives inside the text block, as in WhatsApp
+    inner2.append(textPad);
     inner.append(inner2);
     bubble.append(inner);
     container.append(bubble);

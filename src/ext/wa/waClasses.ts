@@ -35,6 +35,10 @@ export const WA = {
   meta: "x1bvqhpb xx3o462 xuxw1ft x78zum5 x6s0dn4 x12lo8hy x152skdk",
   metaTimeWrap: "x1rg5ohu x16dsc37",
   metaTime: "x193iq5w xeuugli x13faqbe x1vvkbs xt0psk2 x1fj9vlw xhslqc4 x1hx0egp x1pg5gke xjb2p0i xo1l8bm xl2ypbo x1ic7a3i xaopwdm",
+  // invisible copy of the time at the end of the text, so the real (absolute) time never covers it
+  timeSpacer: "x3nfvp2 xxymvpz xlshs6z xqtp20y xexx8yu x1uc92m x18d9i69 x181vq82 x12lo8hy x152skdk",
+  timeSpacerTicks: "x1c4vz4f x2lah0s xn6xy2s",
+  timeSpacerText: "x1c4vz4f x2lah0s",
   tailIn: "x1lliihq x18gnavp x10l6tqk x13vifvy x1xc55vz xupqr0c x7hj1vm x1l1cedg",
 
   // "Today" chip between days
