@@ -1,17 +1,7 @@
 import { createRemoteConversation, exposeConversation, type PortLike } from "../../src/ext/bridge";
+import { portPair } from "./ports";
 import type { Conversation, ViewState } from "../../src/core/conversation";
 
-export function portPair(): [PortLike, PortLike] {
-  const mk = () => ({ msg: new Set<(m: any) => void>(), disc: new Set<() => void>() });
-  const a = mk(), b = mk();
-  const port = (self: ReturnType<typeof mk>, other: ReturnType<typeof mk>): PortLike => ({
-    postMessage: (m: unknown) => queueMicrotask(() => other.msg.forEach((f) => f(structuredClone(m)))),
-    onMessage: { addListener: (f) => self.msg.add(f), removeListener: (f) => self.msg.delete(f) },
-    onDisconnect: { addListener: (f) => self.disc.add(f), removeListener: (f) => self.disc.delete(f) },
-    disconnect: () => { other.disc.forEach((f) => f()); },
-  });
-  return [port(a, b), port(b, a)];
-}
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1 };
@@ -36,7 +26,7 @@ test("a call from the content side runs on the worker side and resolves", async 
   const [content, worker] = portPair();
   const { conv, calls } = realishConv();
   exposeConversation(worker, conv);
-  const remote = createRemoteConversation(content);
+  const remote = createRemoteConversation(() => content);
   await remote.send("oi", []);
   expect(calls).toEqual([["send", "oi"]]);
 });
@@ -45,7 +35,7 @@ test("worker state changes reach content subscribers", async () => {
   const [content, worker] = portPair();
   const { conv } = realishConv();
   exposeConversation(worker, conv);
-  const remote = createRemoteConversation(content);
+  const remote = createRemoteConversation(() => content);
   const seen: boolean[] = [];
   remote.subscribe((s) => seen.push(s.typing));
   await remote.send("oi", []);
@@ -57,16 +47,47 @@ test("worker state changes reach content subscribers", async () => {
 test("an error on the worker side becomes a rejection on the content side", async () => {
   const [content, worker] = portPair();
   exposeConversation(worker, realishConv().conv);
-  const remote = createRemoteConversation(content);
+  const remote = createRemoteConversation(() => content);
   await expect(remote.answerApproval("deny")).rejects.toThrow("falhou");
 });
 
 test("worker sends the current state as soon as it is exposed", async () => {
   const [content, worker] = portPair();
-  const remote = createRemoteConversation(content);
+  const remote = createRemoteConversation(() => content);
   const { conv } = realishConv();
   await conv.send("x", []);
   exposeConversation(worker, conv);
   await tick();
   expect(remote.state().typing).toBe(true);
+});
+
+test("after the worker goes away, the next call reconnects and restores visibility", async () => {
+  const ports: PortLike[] = [];
+  const workerMsgs: any[] = [];
+  const connect = () => {
+    const [content, worker] = portPair();
+    worker.onMessage.addListener((m) => workerMsgs.push(m));
+    exposeConversation(worker, realishConv().conv);
+    ports.push(worker);
+    return content;
+  };
+  const remote = createRemoteConversation(connect);
+  remote.setVisible(true);
+  await tick();
+  ports[0].disconnect(); // service worker terminated
+  await tick();
+  await remote.send("de novo", []);
+  expect(ports).toHaveLength(2);
+  expect(workerMsgs.filter((m) => m.type === "visibility" && m.visible)).toHaveLength(2);
+});
+
+test("while hidden and idle a dropped connection is not reopened until needed", async () => {
+  let n = 0;
+  const workers: PortLike[] = [];
+  const connect = () => { n++; const [c, w] = portPair(); exposeConversation(w, realishConv().conv); workers.push(w); return c; };
+  createRemoteConversation(connect);
+  await tick();
+  workers[0].disconnect();
+  await tick();
+  expect(n).toBe(1);
 });

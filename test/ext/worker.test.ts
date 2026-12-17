@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG, type ExtConfig } from "../../src/ext/config";
 import { createConversation } from "../../src/core/conversation";
 import type { HermesClient } from "../../src/core/hermesClient";
 import { createRemoteConversation } from "../../src/ext/bridge";
-import { portPair } from "./bridge.test";
+import { portPair } from "./ports";
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -37,7 +37,7 @@ function deps(config: Partial<ExtConfig>, client: Partial<HermesClient> = {}) {
 test("without an API key the content side gets a configuration error", async () => {
   const [content, worker] = portPair();
   const d = deps({ apiKey: "" });
-  const remote = createRemoteConversation(content);
+  const remote = createRemoteConversation(() => content);
   handleConnection(worker, d.deps);
   await tick();
   expect(remote.state().error).toBe("Configure a chave do Hermes nas opções da extensão.");
@@ -47,7 +47,7 @@ test("without an API key the content side gets a configuration error", async () 
 test("with config it ensures the session once and loads history", async () => {
   const [content, worker] = portPair();
   const d = deps({ apiKey: "k" });
-  createRemoteConversation(content);
+  createRemoteConversation(() => content);
   handleConnection(worker, d.deps);
   await tick();
   expect(d.calls.ensureSession).toEqual([["Canal WhatsApp"]]);
@@ -71,7 +71,7 @@ test("a saved run is resumed on connect", async () => {
   const [content, worker] = portPair();
   const d = deps({ apiKey: "k" });
   d.kv.set("run:S:run", { activeRunId: "r9", lastSeq: 3 });
-  createRemoteConversation(content);
+  createRemoteConversation(() => content);
   handleConnection(worker, d.deps);
   await tick();
   expect(d.calls.streamRun?.[0]).toEqual(["r9", 3, expect.any(Function)]);
@@ -80,7 +80,7 @@ test("a saved run is resumed on connect", async () => {
 test("refreshes every 30 s only while the panel is visible", async () => {
   const [content, worker] = portPair();
   const d = deps({ apiKey: "k" });
-  const remote = createRemoteConversation(content);
+  const remote = createRemoteConversation(() => content);
   handleConnection(worker, d.deps);
   await tick();
   expect(d.timers).toHaveLength(0);
@@ -101,7 +101,7 @@ test("a failed session lookup shows the error and retries when the panel opens",
   const d = deps({ apiKey: "k" }, {
     ensureSession: (async () => { if (fail) { const { HermesError } = await import("../../src/core/types"); throw new HermesError("network", "x"); } return "S"; }) as any,
   });
-  const remote = createRemoteConversation(content);
+  const remote = createRemoteConversation(() => content);
   handleConnection(worker, d.deps);
   await tick();
   expect(remote.state().error).toBe("Sem conexão com o Hermes. O Tailscale está ligado?");

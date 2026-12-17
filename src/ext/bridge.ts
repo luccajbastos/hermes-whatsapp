@@ -38,10 +38,17 @@ export type RemoteConversation = Conversation & {
   close(): void;
 };
 
-/** Content-script side: same interface as a local Conversation, backed by the worker. */
-export function createRemoteConversation(port: PortLike): RemoteConversation {
+/**
+ * Content-script side: same interface as a local Conversation, backed by the worker.
+ * MV3 workers die when idle, which drops the port: reconnect at once while the panel is
+ * visible or a reply is in progress, otherwise lazily on the next call.
+ */
+export function createRemoteConversation(connect: () => PortLike): RemoteConversation {
   let state: ViewState = EMPTY_STATE;
   let nextId = 1;
+  let port: PortLike | null = null;
+  let visible = false;
+  let closed = false;
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   const subs = new Set<(s: ViewState) => void>();
   const agentSubs = new Set<(a: AgentInfo) => void>();
@@ -49,8 +56,9 @@ export function createRemoteConversation(port: PortLike): RemoteConversation {
   let pinger: ReturnType<typeof setInterval> | null = null;
 
   const syncPing = () => {
-    if (state.typing && !pinger) pinger = setInterval(() => port.postMessage({ type: "ping" } satisfies ToWorker), PING_MS);
-    if (!state.typing && pinger) { clearInterval(pinger); pinger = null; }
+    const want = state.typing && port;
+    if (want && !pinger) pinger = setInterval(() => port?.postMessage({ type: "ping" } satisfies ToWorker), PING_MS);
+    if (!want && pinger) { clearInterval(pinger); pinger = null; }
   };
 
   const onMessage = (m: ToContent) => {
@@ -69,19 +77,32 @@ export function createRemoteConversation(port: PortLike): RemoteConversation {
       else p.reject(new Error(m.error));
     }
   };
-  port.onMessage.addListener(onMessage);
-  port.onDisconnect.addListener(() => {
-    for (const p of pending.values()) p.reject(new Error("Extensão desconectada. Recarregue a página do WhatsApp."));
-    pending.clear();
-    if (pinger) clearInterval(pinger);
-  });
+
+  function open(): PortLike {
+    if (port) return port;
+    const p = connect();
+    port = p;
+    p.onMessage.addListener(onMessage);
+    p.onDisconnect.addListener(() => {
+      if (port !== p) return;
+      port = null;
+      for (const x of pending.values()) x.reject(new Error("Conexão com a extensão caiu. Tente de novo."));
+      pending.clear();
+      syncPing();
+      if (!closed && (visible || state.typing)) queueMicrotask(() => { if (!port && !closed) open(); });
+    });
+    if (visible) p.postMessage({ type: "visibility", visible: true } satisfies ToWorker);
+    return p;
+  }
 
   const call = (method: Method, args: unknown[]) =>
     new Promise<any>((resolve, reject) => {
       const id = nextId++;
       pending.set(id, { resolve, reject });
-      port.postMessage({ type: "call", id, method, args } satisfies ToWorker);
+      open().postMessage({ type: "call", id, method, args } satisfies ToWorker);
     });
+
+  open();
 
   return {
     state: () => state,
@@ -91,9 +112,13 @@ export function createRemoteConversation(port: PortLike): RemoteConversation {
     resume: () => call("resume", []),
     answerApproval: (choice) => call("answerApproval", [choice]),
     stop: () => call("stop", []),
-    setVisible: (visible) => port.postMessage({ type: "visibility", visible } satisfies ToWorker),
+    setVisible: (v) => {
+      visible = v;
+      if (v && !port) open(); // open() announces visibility itself
+      else port?.postMessage({ type: "visibility", visible: v } satisfies ToWorker);
+    },
     onAgent: (f) => { agentSubs.add(f); if (agent) f(agent); },
-    close: () => port.disconnect(),
+    close: () => { closed = true; port?.disconnect(); port = null; },
   };
 }
 
