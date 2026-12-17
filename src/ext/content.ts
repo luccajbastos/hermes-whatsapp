@@ -1,4 +1,5 @@
 import { mountChatView } from "../ui/chatView";
+import { chromeVoiceStore } from "./voiceStore";
 import { portName } from "./bridge";
 import { startAgents } from "./agents";
 import type { PublicAgent } from "./config";
@@ -38,6 +39,7 @@ async function main() {
   if (!agents?.length) { console.warn("[hermes-wa] nenhum agente configurado nas opções"); return; }
   const wired = startAgents(document, agents, (id) => chrome.runtime.connect({ name: portName(id) }), {
     mount: mountChatView,
+    voiceStore: chromeVoiceStore(),
     skin: waSkin,
     onShow: (panel) => syncWallpaper(document, panel),
   });

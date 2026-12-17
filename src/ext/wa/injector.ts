@@ -1,6 +1,7 @@
 import type { Conversation, ViewState } from "../../core/conversation";
 import { makeAvatar } from "../../ui/avatar";
 import type { mountChatView } from "../../ui/chatView";
+import { parseVoice } from "../../ui/voice";
 import { setShown } from "./show";
 import { mountAbout, type AboutPanel } from "./aboutPanel";
 import type { AgentAbout } from "../../core/types";
@@ -8,6 +9,9 @@ import { textOn } from "../config";
 import { WA } from "./waClasses";
 import { chatName, formatForward, type ForwardedMessage } from "./messages";
 import { detectTheme, findAnchors, mainArea, type Anchors } from "./selectors";
+
+/** the chat-list preview: a voice message shows as WhatsApp's "🎤 0:07" */
+const previewOf = (text: string) => { const v = parseVoice(text); return v ? `🎤 ${v.label}` : text.replace(/\s+/g, " "); };
 
 export type InjectorDeps = {
   mount: typeof mountChatView;
@@ -125,7 +129,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
     contact.classList.toggle("hwa-open", open);
     contact.classList.toggle("hwa-has-unread", unread > 0);
     const last = s.messages.at(-1);
-    contact.querySelector(".hwa-preview-text")!.textContent = s.typing ? (s.toolStatus ?? "digitando…") : last ? last.text.replace(/\s+/g, " ") : "";
+    contact.querySelector(".hwa-preview-text")!.textContent = s.typing ? (s.toolStatus ?? "digitando…") : last ? previewOf(last.text) : "";
     contact.querySelector(".hwa-time")!.textContent = last ? timeLabel(last.at) : "";
     const badge = contact.querySelector<HTMLElement>(".hwa-unread")!;
     badge.hidden = unread === 0;

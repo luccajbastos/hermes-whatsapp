@@ -110,6 +110,12 @@ test("a new agent reply while the panel is hidden bumps the unread badge; openin
   expect(badge().hidden).toBe(true);
 });
 
+test("a voice message shows in the contact as the mic and its length", () => {
+  const { push } = setup();
+  push({ messages: [m("1", "user", "🎤 0:07 · oi tudo bem")] });
+  expect(contact().querySelector(".hwa-preview-text")!.textContent).toBe("🎤 0:07");
+});
+
 test("the contact shows a preview of the last message", () => {
   const { push } = setup();
   push({ messages: [m("1", "user", "oi"), m("2", "assistant", "olá, tudo certo")] });

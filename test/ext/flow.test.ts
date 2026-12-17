@@ -148,3 +148,20 @@ test("two agents end to end: each contact opens its own conversation, sends with
     wired.stop();
   }
 });
+
+test("startAgents hands the voice store to every agent's chat", async () => {
+  const { startAgents } = await import("../../src/ext/agents");
+  const { portPair } = await import("./ports");
+  const voiceStore = { save: async () => {}, load: async () => null };
+  const seen: unknown[] = [];
+  const wired = startAgents(document, [{ id: "v", name: "Voz" }], () => portPair()[0], {
+    mount: (root, conv, o, skin) => { seen.push(o.voiceStore); return mountChatView(root, conv, o, skin); },
+    voiceStore,
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 0));
+    document.querySelector<HTMLElement>("#hwa-contact-v")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seen).toEqual([voiceStore]);
+  } finally { wired.stop(); }
+});

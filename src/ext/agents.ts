@@ -1,4 +1,5 @@
 import type { ChatSkin, mountChatView } from "../ui/chatView";
+import type { VoiceStore } from "../ui/voice";
 import { createRemoteConversation, type PortLike } from "./bridge";
 import type { PublicAgent } from "./config";
 import { startInjector, type Injector } from "./wa/injector";
@@ -10,6 +11,8 @@ export type AgentsDeps = {
   skin?: ChatSkin;
   /** each time an agent's panel is shown (e.g. copy WhatsApp's wallpaper) */
   onShow?(panel: HTMLElement): void;
+  /** where voice recordings are kept so the chat can play them */
+  voiceStore?: VoiceStore;
 };
 
 /**
@@ -25,7 +28,7 @@ export function startAgents(doc: Document, agents: PublicAgent[], connect: (agen
       const conversation = createRemoteConversation(() => connect(a.id));
       conversations.push(conversation);
       injectors.set(a.id, startInjector(doc, {
-        mount: (root, conv, o) => deps.mount(root, conv, o, deps.skin),
+        mount: (root, conv, o) => deps.mount(root, conv, { ...o, voiceStore: deps.voiceStore }, deps.skin),
         conversation,
         agentName: a.name,
         agentId: a.id,

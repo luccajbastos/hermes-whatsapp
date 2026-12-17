@@ -23,11 +23,13 @@ Nas configurações da extensão (botão direito no ícone → **Opções**), **
 
 Clique no nome ou na foto no topo da conversa do agente: abre à direita o modelo, a descrição, os agendamentos (quando rodam, próxima e última execução com ✓/✗, pausados) e as habilidades. Só leitura. O primeiro Esc fecha o Sobre, o segundo a conversa.
 
-### Ditado por voz
+### Mensagem de voz
 
-Com a caixa de mensagem vazia, o botão de enviar vira microfone. Clique para falar: o texto aparece na caixa enquanto você fala, com o tempo ao lado. Clique de novo para parar; o texto fica na caixa para revisar e enviar. O ✕ cancela e devolve a caixa ao que era. Na primeira vez o Chrome pede permissão de microfone para o WhatsApp Web.
+Com a caixa de mensagem vazia, o botão de enviar vira microfone (verde). Clique para gravar: no lugar da caixa aparecem ✕, o tempo e as palavras reconhecidas até ali. Clique de novo no microfone para **enviar na hora**; o ✕ descarta. Na primeira vez o Chrome pede permissão de microfone para o WhatsApp Web.
 
-O Hermes não recebe áudio pela API (`/v1/runs` aceita só texto e imagem), então a voz vira texto antes: quem transcreve é o reconhecimento de voz do próprio Chrome, que **envia o som ao Google** e precisa de internet. No chat a mensagem aparece como texto.
+A mensagem aparece como um áudio do WhatsApp: ▶, onda, duração e, embaixo, a transcrição. O ▶ toca a sua gravação, que fica guardada **só neste PC**, dentro da extensão; em outro aparelho o balão aparece sem som.
+
+Por baixo é texto: o Hermes não recebe áudio pela API (`/v1/runs` aceita só texto e imagem). O agente recebe `🎤 0:07 · <transcrição>`. Quem transcreve é o reconhecimento de voz do próprio Chrome, que **envia o som ao Google** e precisa de internet. Se nada for reconhecido, nada é enviado.
 
 Enquanto o agente trabalha, um balão dele mostra o que está fazendo: "Pensando…", "Usando <ferramenta>…" ou "Digitando…".
 
