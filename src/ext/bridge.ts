@@ -1,0 +1,116 @@
+import type { Conversation, ViewState } from "../core/conversation";
+
+/** The subset of chrome.runtime.Port the bridge needs (lets tests use a fake pair). */
+export type PortLike = {
+  postMessage(m: unknown): void;
+  onMessage: { addListener(f: (m: any) => void): void; removeListener(f: (m: any) => void): void };
+  onDisconnect: { addListener(f: () => void): void; removeListener(f: () => void): void };
+  disconnect(): void;
+};
+
+export const PORT_NAME = "hwa";
+const METHODS = ["refresh", "send", "resume", "answerApproval", "stop"] as const;
+type Method = (typeof METHODS)[number];
+
+export type AgentInfo = { agentName: string; avatarUrl?: string };
+
+export type ToWorker =
+  | { type: "call"; id: number; method: Method; args: unknown[] }
+  | { type: "visibility"; visible: boolean }
+  | { type: "ping" };
+
+export type ToContent =
+  | { type: "result"; id: number; ok: true; value?: unknown }
+  | { type: "result"; id: number; ok: false; error: string }
+  | { type: "state"; state: ViewState }
+  | { type: "agent"; agent: AgentInfo };
+
+export const EMPTY_STATE: ViewState = {
+  messages: [], pending: null, streamingText: "", typing: false, toolStatus: null,
+  approval: null, error: null, activeRunId: null, lastSeq: -1,
+};
+
+const PING_MS = 20_000;
+
+export type RemoteConversation = Conversation & {
+  setVisible(visible: boolean): void;
+  onAgent(fn: (a: AgentInfo) => void): void;
+  close(): void;
+};
+
+/** Content-script side: same interface as a local Conversation, backed by the worker. */
+export function createRemoteConversation(port: PortLike): RemoteConversation {
+  let state: ViewState = EMPTY_STATE;
+  let nextId = 1;
+  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  const subs = new Set<(s: ViewState) => void>();
+  const agentSubs = new Set<(a: AgentInfo) => void>();
+  let agent: AgentInfo | null = null;
+  let pinger: ReturnType<typeof setInterval> | null = null;
+
+  const syncPing = () => {
+    if (state.typing && !pinger) pinger = setInterval(() => port.postMessage({ type: "ping" } satisfies ToWorker), PING_MS);
+    if (!state.typing && pinger) { clearInterval(pinger); pinger = null; }
+  };
+
+  const onMessage = (m: ToContent) => {
+    if (m.type === "state") {
+      state = m.state;
+      syncPing();
+      subs.forEach((f) => f(state));
+    } else if (m.type === "agent") {
+      agent = m.agent;
+      agentSubs.forEach((f) => f(m.agent));
+    } else if (m.type === "result") {
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      if (m.ok) p.resolve(m.value);
+      else p.reject(new Error(m.error));
+    }
+  };
+  port.onMessage.addListener(onMessage);
+  port.onDisconnect.addListener(() => {
+    for (const p of pending.values()) p.reject(new Error("Extensão desconectada. Recarregue a página do WhatsApp."));
+    pending.clear();
+    if (pinger) clearInterval(pinger);
+  });
+
+  const call = (method: Method, args: unknown[]) =>
+    new Promise<any>((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      port.postMessage({ type: "call", id, method, args } satisfies ToWorker);
+    });
+
+  return {
+    state: () => state,
+    subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
+    refresh: () => call("refresh", []),
+    send: (text, images) => call("send", [text, images]),
+    resume: () => call("resume", []),
+    answerApproval: (choice) => call("answerApproval", [choice]),
+    stop: () => call("stop", []),
+    setVisible: (visible) => port.postMessage({ type: "visibility", visible } satisfies ToWorker),
+    onAgent: (f) => { agentSubs.add(f); if (agent) f(agent); },
+    close: () => port.disconnect(),
+  };
+}
+
+/** Worker side: runs calls on the real Conversation and streams its state to the content script. */
+export function exposeConversation(port: PortLike, conv: Conversation): () => void {
+  const post = (m: ToContent) => { try { port.postMessage(m); } catch { /* port gone */ } };
+  const unsubscribe = conv.subscribe((state) => post({ type: "state", state }));
+  const onMessage = async (m: ToWorker) => {
+    if (m?.type !== "call" || !METHODS.includes(m.method)) return;
+    try {
+      const value = await (conv[m.method] as (...a: unknown[]) => Promise<unknown>)(...m.args);
+      post({ type: "result", id: m.id, ok: true, value });
+    } catch (e) {
+      post({ type: "result", id: m.id, ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  port.onMessage.addListener(onMessage);
+  post({ type: "state", state: conv.state() });
+  return () => { unsubscribe(); port.onMessage.removeListener(onMessage); };
+}

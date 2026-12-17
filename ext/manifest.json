@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Hermes no WhatsApp",
+  "version": "0.1.0",
+  "description": "Mostra um agente do Hermes como um contato no WhatsApp Web.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://hermes.tail9f4409.ts.net:10000/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [{ "matches": ["https://web.whatsapp.com/*"], "js": ["content.js"], "run_at": "document_idle" }],
+  "options_page": "options.html",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" }
+}
