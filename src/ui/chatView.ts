@@ -5,7 +5,7 @@ import { renderMarkdown } from "./markdown";
 import { CHAT_CSS } from "./styles";
 
 export type Theme = "light" | "dark";
-export type ChatViewOptions = { agentName: string; avatarUrl?: string; theme: Theme };
+export type ChatViewOptions = { agentName: string; avatarUrl?: string; theme: Theme; headerActions?: HTMLElement[] };
 
 const CHOICE_LABELS: Record<string, string> = {
   once: "Aprovar uma vez",
@@ -68,7 +68,7 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   const name = el("div", "hwa-name", opts.agentName);
   const sub = el("div", "hwa-sub", "online");
   headerText.append(name, sub);
-  header.append(makeAvatar(opts.agentName, opts.avatarUrl), headerText);
+  header.append(makeAvatar(opts.agentName, opts.avatarUrl), headerText, ...(opts.headerActions ?? []));
 
   const errorSlot = el("div");
   const list = el("div", "hwa-list");
