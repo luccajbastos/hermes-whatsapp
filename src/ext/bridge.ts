@@ -56,7 +56,8 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
   let pinger: ReturnType<typeof setInterval> | null = null;
 
   const syncPing = () => {
-    const want = state.typing && port;
+    // Chrome stops an idle worker after ~30 s; each restart re-initializes the conversation.
+    const want = (state.typing || visible) && port;
     if (want && !pinger) pinger = setInterval(() => { try { port?.postMessage({ type: "ping" } satisfies ToWorker); } catch { die(); } }, PING_MS);
     if (!want && pinger) { clearInterval(pinger); pinger = null; }
   };
@@ -100,6 +101,7 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
     }
     port = p;
     p.onMessage.addListener(onMessage);
+    queueMicrotask(syncPing);
     p.onDisconnect.addListener(() => {
       if (port !== p) return;
       port = null;
@@ -141,6 +143,7 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
       visible = v;
       if (v && !port) open(); // open() announces visibility itself
       else try { port?.postMessage({ type: "visibility", visible: v } satisfies ToWorker); } catch { die(); }
+      syncPing();
     },
     onAgent: (f) => { agentSubs.add(f); if (agent) f(agent); },
     close: () => { closed = true; port?.disconnect(); port = null; },

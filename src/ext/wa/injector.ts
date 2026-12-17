@@ -1,6 +1,7 @@
 import type { Conversation, ViewState } from "../../core/conversation";
 import { makeAvatar } from "../../ui/avatar";
 import type { mountChatView } from "../../ui/chatView";
+import { chatName, formatForward, type ForwardedMessage } from "./messages";
 import { detectTheme, findAnchors, mainArea, type Anchors } from "./selectors";
 
 export type InjectorDeps = {
@@ -47,7 +48,9 @@ const timeLabel = (ms: number) => {
 };
 const warn = (msg: string, e?: unknown) => (e === undefined ? console.warn(`[hermes-wa] ${msg}`) : console.warn(`[hermes-wa] ${msg}`, e));
 
-export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void; routeEvent(e: Event): void } {
+export type Injector = { stop(): void; routeEvent(e: Event): void; forward(m: ForwardedMessage, mode: "send" | "comment"): void; isOpen(): boolean };
+
+export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   const win = doc.defaultView!;
   const mode = deps.shadowMode ?? "closed";
   let anchors: Anchors | null = null;
@@ -57,6 +60,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
   let view: ReturnType<typeof mountChatView> | null = null;
   let open = false;
   let mainAtOpen: Element | null = null;
+  let chatAtOpen = "";
   let unread = 0;
   let seenAssistant: Set<string> | null = null;
   let theme = detectTheme(doc);
@@ -76,7 +80,6 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     wrap.querySelector(".row")!.prepend(makeAvatar(deps.agentName, deps.avatarUrl));
     wrap.querySelector(".name")!.textContent = deps.agentName;
     root.append(style, wrap);
-    host.addEventListener("click", (e) => { e.stopPropagation(); show(); });
     contactRoot = root;
     return host;
   };
@@ -140,6 +143,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
       p.hidden = false;
       open = true;
       mainAtOpen = doc.getElementById("main");
+      chatAtOpen = chatName(doc);
       unread = 0;
       renderContact();
       view?.focus();
@@ -155,14 +159,19 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     deps.onVisibility(false);
   }
 
-  const onListClick = (e: Event) => { if (open && anchors?.sidePane.contains(e.target as Node)) hide(); };
+  // On window, capture phase: runs before any WhatsApp handler, which could stop the event first.
+  const onListPress = (e: Event) => {
+    const t = e.target as Element | null;
+    if (t?.closest?.("#hwa-contact")) {
+      e.stopPropagation(); // WhatsApp must not treat it as a click on its own list
+      if (e.type === "click") show();
+      return;
+    }
+    if (open && t?.closest?.("#pane-side")) hide();
+  };
   const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && open) hide(); };
 
   function attach(a: Anchors) {
-    if (anchors?.sidePane !== a.sidePane) {
-      anchors?.sidePane.removeEventListener("click", onListClick, true);
-      a.sidePane.addEventListener("click", onListClick, true);
-    }
     anchors = a;
     if (!contact) contact = makeContact();
     if (contact.nextElementSibling !== a.sidePane) a.sidePane.before(contact);
@@ -171,7 +180,6 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
   }
 
   function detach() {
-    anchors?.sidePane.removeEventListener("click", onListClick, true);
     contact?.remove();
     panel?.remove();
     view?.destroy();
@@ -209,7 +217,8 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     try {
       if (open) {
         const main = doc.getElementById("main");
-        if (main && main !== mainAtOpen) hide(); // a real chat was opened some other way
+        // a real chat was opened some other way (new #main, or the same #main showing another chat)
+        if ((main && main !== mainAtOpen) || (main && chatName(doc) !== chatAtOpen)) hide();
       }
       const pane = doc.getElementById("pane-side");
       if (contact?.isConnected && contact.nextElementSibling === pane && anchors?.sidePane === pane) return; // cheap common case
@@ -241,12 +250,26 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
   themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
   themeObserver.observe(doc.body, { attributes: true, attributeFilter: ["class", "style"] });
   doc.addEventListener("keydown", onKey);
+  win.addEventListener("mousedown", onListPress, true);
+  win.addEventListener("click", onListPress, true);
   win.addEventListener("resize", onWinResize);
   const onTakeover = () => api.stop();
   doc.addEventListener(TAKEOVER, onTakeover);
 
-  const api = {
-    routeEvent(e: Event) { if (open) view?.handleEvent?.(e); },
+  const api: Injector = {
+    isOpen: () => open,
+    forward(m, mode) {
+      show();
+      if (!open) return;
+      if (mode === "send") void deps.conversation.send(formatForward(m), []);
+      else view?.setQuote?.(m);
+    },
+    routeEvent(e: Event) {
+      if (!open) return;
+      // the key shield stops keys from our panel before the document listener: handle Esc here
+      if (e.type === "keydown" && (e as KeyboardEvent).key === "Escape") { hide(); return; }
+      view?.handleEvent?.(e);
+    },
     stop() {
       if (stopped) return;
       stopped = true;
@@ -255,6 +278,8 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
       themeObserver.disconnect();
       unsubscribe();
       doc.removeEventListener("keydown", onKey);
+      win.removeEventListener("mousedown", onListPress, true);
+      win.removeEventListener("click", onListPress, true);
       win.removeEventListener("resize", onWinResize);
       resizeObs?.disconnect();
       detach();

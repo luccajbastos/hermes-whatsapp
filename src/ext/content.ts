@@ -3,6 +3,7 @@ import { createRemoteConversation, PORT_NAME } from "./bridge";
 import { startInjector } from "./wa/injector";
 import { findAnchors } from "./wa/selectors";
 import { installKeyShield } from "./keyShield";
+import { startForwardBar } from "./wa/forwardBar";
 
 // document_start: must be registered before WhatsApp's own key listeners (see keyShield.ts)
 let routeEvent: ((e: Event) => void) | null = null;
@@ -45,6 +46,12 @@ async function main() {
       onVisibility: (v) => conversation.setVisible(v),
     });
     routeEvent = (e) => injector.routeEvent(e);
+    try {
+      const bar = startForwardBar(document, { onForward: (m, mode) => injector.forward(m, mode), isPanelOpen: () => injector.isOpen() }, agent.agentName);
+      document.addEventListener("hwa:instance", () => bar.stop(), { once: true });
+    } catch (e) {
+      console.warn("[hermes-wa] não consegui ligar o botão de encaminhar", e);
+    }
   });
 }
 

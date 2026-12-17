@@ -24,6 +24,7 @@ function fakeClient(opts: { history?: ChatMessage[][]; runs?: Script[]; startErr
     streamRun: async (runId: string, lastSeq: number, onEvent: (e: RunEvent) => void) => {
       rec("streamRun", [runId, lastSeq]);
       const s = runs[r++] ?? {};
+      if ((s as any).before) await (s as any).before;
       for (const e of s.events ?? []) onEvent(e);
       if (s.error) throw s.error;
     },
@@ -275,4 +276,32 @@ test("the reply is only shown when complete: deltas do not change the visible st
   await conv.send("oi", []);
   expect(states.every((s) => s.streamingText === "")).toBe(true);
   expect(conv.state().messages.at(-1)!.text).toBe("olá!");
+});
+
+test("bug: a send that arrives while resume() is checking for a saved run is not dropped", async () => {
+  let releaseGet!: () => void;
+  const slowGet = new Promise<void>((r) => { releaseGet = r; });
+  const base = memStore();
+  const store: KeyValueStore = { get: async (k) => { await slowGet; return base.get(k); }, set: base.set };
+  const { client, calls } = fakeClient({ runs: [{ events: [ev(0, "run.completed")] }] });
+  const conv = createConversation(client, "S", store);
+  const r = conv.resume();
+  const s = conv.send("oi", []);
+  releaseGet();
+  await Promise.all([r, s]);
+  expect(calls.startRun).toEqual([["S", "oi", []]]);
+});
+
+test("bug: a send that cannot go out (reply in progress) is never silent: the text comes back", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const { client } = fakeClient({ runs: [{ events: [ev(0, "run.completed")], before: gate } as any] });
+  const conv = createConversation(client, "S", memStore());
+  const first = conv.send("primeira", []);
+  await new Promise((r) => setTimeout(r, 0));
+  await conv.send("segunda", []);
+  expect(conv.state().failedSend).toEqual({ text: "segunda", images: [] });
+  expect(conv.state().error).toBe("O agente ainda está respondendo. Espere terminar ou toque em ■ para parar.");
+  release();
+  await first;
 });

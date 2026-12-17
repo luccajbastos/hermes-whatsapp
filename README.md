@@ -11,6 +11,15 @@ Para usar, o PC e o celular precisam estar na Tailscale.
 3. A tela de opções abre sozinha. Cole a chave do clipador e clique em **Testar conexão** e depois em **Salvar**.
 4. Recarregue o WhatsApp Web. O contato "Clipador" aparece no topo da lista.
 
+### Encaminhar mensagens ao agente
+
+Numa conversa real, passe o mouse sobre uma mensagem de texto. Aparecem dois botões:
+
+- **↪ Clipador**: encaminha a mensagem na hora, com quem mandou, a conversa e a hora.
+- **💬 Comentar**: abre o painel com a mensagem citada acima do campo. Escreva o comentário e envie; os dois vão juntos. O ✕ cancela.
+
+Só texto por enquanto (figurinhas, fotos e áudios não aparecem com os botões).
+
 Para ler a chave na VPS:
 ```
 ssh root@<ip-da-vps> "grep ^API_SERVER_KEY= /root/hermes/instances/hermes/data/profiles/clipador/.env | cut -d= -f2-"

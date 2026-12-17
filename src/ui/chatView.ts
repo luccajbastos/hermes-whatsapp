@@ -3,6 +3,7 @@ import type { ChatMessage } from "../core/types";
 import { makeAvatar } from "./avatar";
 import { renderMarkdown } from "./markdown";
 import { CHAT_CSS } from "./styles";
+import { formatForward, type ForwardedMessage } from "../ext/wa/messages";
 
 export type Theme = "light" | "dark";
 export type ChatViewOptions = { agentName: string; avatarUrl?: string; theme: Theme; headerActions?: HTMLElement[] };
@@ -73,6 +74,23 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   const errorSlot = el("div");
   const list = el("div", "hwa-list");
 
+  // quoted message being commented (forward with comment)
+  const quoteBox = el("div", "hwa-quote");
+  quoteBox.hidden = true;
+  let quote: ForwardedMessage | null = null;
+  const setQuote = (q: ForwardedMessage | null) => {
+    quote = q;
+    quoteBox.replaceChildren();
+    quoteBox.hidden = !q;
+    if (!q) return;
+    const body = el("div", "hwa-quote-body");
+    body.append(el("div", "hwa-quote-author", q.chat && q.chat !== q.author ? `${q.author} · ${q.chat}` : q.author), el("div", "hwa-quote-text", q.text));
+    const x = el("button", "hwa-quote-close", "✕");
+    x.title = "Cancelar encaminhamento";
+    x.onclick = () => setQuote(null);
+    quoteBox.append(body, x);
+  };
+
   // composer
   const preview = el("div", "hwa-preview");
   preview.hidden = true;
@@ -93,7 +111,7 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   sendBtn.title = "Enviar";
   composer.append(attach, file, input, stopBtn, sendBtn);
 
-  app.append(header, errorSlot, list, preview, composer);
+  app.append(header, errorSlot, list, quoteBox, preview, composer);
   root.append(style, app);
 
   let images: string[] = [];
@@ -116,9 +134,10 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   };
 
   const submit = () => {
-    const text = input.value.trim();
-    if (!text && !images.length) return;
+    let text = input.value.trim();
+    if (!text && !images.length && !quote) return;
     if (conv.state().activeRunId) return;
+    if (quote) { text = formatForward(quote, text); setQuote(null); }
     void conv.send(text, images);
     input.value = "";
     images = [];
@@ -243,6 +262,8 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   return {
     setTheme(t: Theme) { app.setAttribute("data-theme", t); },
     focus() { input.focus(); },
+    /** Forward with comment: show the message above the composer; it goes out with what is typed. */
+    setQuote(q: ForwardedMessage | null) { setQuote(q); input.focus(); },
     /** Events stopped upstream (extension key shield) are handed here instead of reaching the textarea. */
     handleEvent(e: Event) {
       const focused = (root as ShadowRoot).activeElement === input || (root as HTMLElement).ownerDocument?.activeElement === input;

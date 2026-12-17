@@ -154,3 +154,27 @@ test("handleEvent: Enter routed from outside sends; Shift+Enter is left to the b
   expect(enter.defaultPrevented).toBe(true);
   expect(calls.send[0]).toEqual(["via escudo", []]);
 });
+
+test("setQuote shows the forwarded message above the composer and sends it with the comment", () => {
+  const { root, calls, view } = mount();
+  view.setQuote({ author: "Ana", when: "16/12/2026 21:50", chat: "Grupo", text: "Viu?" });
+  const q = root.querySelector<HTMLElement>(".hwa-quote")!;
+  expect(q.hidden).toBe(false);
+  expect(q.textContent).toContain("Ana");
+  expect(q.textContent).toContain("Viu?");
+  const ta = root.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
+  ta.value = "o que acha?";
+  root.querySelector<HTMLButtonElement>(".hwa-send")!.click();
+  expect(calls.send[0][0]).toBe("Mensagem encaminhada de Ana (conversa \"Grupo\", 16/12/2026 21:50):\n> Viu?\n\nMeu comentário: o que acha?");
+  expect(q.hidden).toBe(true);
+});
+
+test("a quote can be sent without a comment, and ✕ removes it", () => {
+  const { root, calls, view } = mount();
+  view.setQuote({ author: "Ana", when: "x", chat: "Ana", text: "Viu?" });
+  root.querySelector<HTMLButtonElement>(".hwa-quote-close")!.click();
+  expect(root.querySelector<HTMLElement>(".hwa-quote")!.hidden).toBe(true);
+  view.setQuote({ author: "Ana", when: "x", chat: "Ana", text: "Viu?" });
+  root.querySelector<HTMLButtonElement>(".hwa-send")!.click();
+  expect(calls.send[0][0]).toBe("Mensagem encaminhada de Ana (x):\n> Viu?");
+});

@@ -12,13 +12,14 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function fakeConv() {
   let s = { ...base };
+  const calls: { send?: unknown[][] } = {};
   const subs = new Set<(s: ViewState) => void>();
   const conv = {
     state: () => s,
     subscribe: (f: (s: ViewState) => void) => { subs.add(f); return () => subs.delete(f); },
-    refresh: async () => {}, send: async () => {}, resume: async () => {}, answerApproval: async () => {}, stop: async () => {},
+    refresh: async () => {}, send: async (...a: unknown[]) => { (calls.send ??= []).push(a); }, resume: async () => {}, answerApproval: async () => {}, stop: async () => {},
   } as Conversation;
-  return { conv, push: (p: Partial<ViewState>) => { s = { ...s, ...p }; subs.forEach((f) => f(s)); } };
+  return { conv, calls, push: (p: Partial<ViewState>) => { s = { ...s, ...p }; subs.forEach((f) => f(s)); } };
 }
 
 function setup(html = WA) {
@@ -203,4 +204,60 @@ test("routeEvent hands shielded events to the open panel's view only", () => {
   contact().click();
   inj.routeEvent(new KeyboardEvent("keydown"));
   expect(handled).toEqual(["keydown"]);
+});
+
+test("forward 'send' opens the panel and sends the quoted message; 'comment' opens it with the quote", () => {
+  document.body.innerHTML = WA;
+  const quotes: unknown[] = [];
+  const f = fakeConv();
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, setQuote: (q: unknown) => quotes.push(q) })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {}, shadowMode: "open" });
+  current = inj;
+  const m = { author: "Ana", when: "x", chat: "Ana", text: "Viu?" };
+  inj.forward(m, "comment");
+  expect(panel()!.hidden).toBe(false);
+  expect(quotes).toEqual([m]);
+  inj.forward(m, "send");
+  expect(f.calls.send?.[0]).toEqual(["Mensagem encaminhada de Ana (x):\n> Viu?", []]);
+});
+
+test("bug: a WhatsApp capture handler that stops clicks above the list does not keep the panel open", () => {
+  setup();
+  const block = (e: Event) => e.stopPropagation();
+  document.getElementById("app")!.addEventListener("click", block, true);
+  document.getElementById("app")!.addEventListener("mousedown", block, true);
+  contact().click();
+  expect(panel()!.hidden).toBe(false);
+  const chat = document.querySelector(".chat-a")!;
+  chat.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  chat.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(panel()!.hidden).toBe(true);
+  document.getElementById("app")!.removeEventListener("click", block, true);
+  document.getElementById("app")!.removeEventListener("mousedown", block, true);
+});
+
+test("bug: switching chats while #main stays the same element (header changes) hides the panel", async () => {
+  document.body.innerHTML = WA;
+  const main = document.createElement("div");
+  main.id = "main";
+  main.innerHTML = '<header><span dir="auto" title="Maria">Maria</span></header>';
+  document.querySelector(".main-col")!.append(main);
+  const f = fakeConv();
+  current = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {} })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {}, shadowMode: "open" });
+  contact().click();
+  await flush();
+  expect(panel()!.hidden).toBe(false);
+  main.querySelector("span")!.setAttribute("title", "João");
+  main.querySelector("span")!.textContent = "João";
+  await flush();
+  expect(panel()!.hidden).toBe(true);
+});
+
+test("bug: Esc typed inside the panel (routed by the key shield) closes it", () => {
+  document.body.innerHTML = WA;
+  const f = fakeConv();
+  const inj = startInjector(document, { mount: (() => ({ setTheme() {}, focus() {}, destroy() {}, handleEvent() {} })) as any, conversation: f.conv, agentName: "C", onVisibility: () => {}, shadowMode: "open" });
+  current = inj;
+  contact().click();
+  inj.routeEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(panel()!.hidden).toBe(true);
 });

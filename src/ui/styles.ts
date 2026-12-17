@@ -48,6 +48,12 @@ export const CHAT_CSS = `
 .hwa-btn { background: none; border: 0; color: var(--hwa-muted); width: 42px; height: 42px; margin: 5px 0; border-radius: 50%; cursor: pointer; font-size: 22px; display: grid; place-items: center; }
 .hwa-btn:hover { background: rgba(0,0,0,.05); }
 .hwa-send { color: var(--hwa-accent); }
+.hwa-quote { display: flex; align-items: flex-start; gap: 8px; padding: 6px 16px 0; background: var(--hwa-header); flex: none; }
+.hwa-quote[hidden] { display: none; }
+.hwa-quote-body { flex: 1; min-width: 0; border-left: 4px solid #06cf9c; border-radius: 6px; padding: 6px 10px; background: var(--hwa-input); max-height: 96px; overflow: auto; }
+.hwa-quote-author { color: #06cf9c; font-weight: 600; font-size: 12.5px; margin-bottom: 2px; }
+.hwa-quote-text { white-space: pre-wrap; font-size: 13px; color: var(--hwa-muted); }
+.hwa-quote-close { all: unset; cursor: pointer; padding: 4px 6px; color: var(--hwa-muted); }
 .hwa-preview { display: flex; gap: 8px; padding: 6px 16px; background: var(--hwa-header); flex-wrap: wrap; }
 .hwa-preview[hidden], .hwa-btn[hidden] { display: none; }
 .hwa-thumb { position: relative; }

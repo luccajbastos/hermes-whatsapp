@@ -112,3 +112,22 @@ test("a reconnect that throws after a worker drop does not raise either", async 
   await tick();
   expect(remote.state().error).toBe("A extensão foi atualizada. Recarregue a página do WhatsApp.");
 });
+
+test("while the panel is visible the worker is pinged so Chrome does not stop it (no idle restarts)", async () => {
+  vi.useFakeTimers();
+  try {
+    const sent: string[] = [];
+    const [content, worker] = portPair();
+    worker.onMessage.addListener((m: any) => sent.push(m.type));
+    const remote = createRemoteConversation(() => content);
+    remote.setVisible(true);
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(sent.filter((t) => t === "ping").length).toBeGreaterThanOrEqual(2);
+    remote.setVisible(false);
+    sent.length = 0;
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(sent.filter((t) => t === "ping")).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

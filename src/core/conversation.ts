@@ -56,6 +56,8 @@ export function createConversation(client: RunClient, sessionId: string, store: 
     approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null,
   };
   let busy = false; // a send or a follow is in flight (guards against double runs)
+  let checking: Promise<void> | null = null; // resume() looking for a saved run
+  const BUSY = "O agente ainda está respondendo. Espere terminar ou toque em ■ para parar.";
   let stickyError = false; // run/send errors survive the periodic refresh; connection errors do not
   const subs = new Set<(s: ViewState) => void>();
   const set = (patch: Partial<ViewState>) => {
@@ -147,7 +149,13 @@ export function createConversation(client: RunClient, sessionId: string, store: 
   }
 
   async function send(text: string, images: string[]) {
-    if (busy) return;
+    if (checking) await checking; // a worker restart checks for a saved run first: wait, do not drop
+    if (busy || s.activeRunId) {
+      // never silent: the view puts the text back in the composer
+      stickyError = true;
+      set({ failedSend: { text, images }, error: BUSY });
+      return;
+    }
     busy = true;
     try {
       stickyError = false;
@@ -168,11 +176,19 @@ export function createConversation(client: RunClient, sessionId: string, store: 
   }
 
   async function resume() {
-    if (busy) return;
+    if (busy || checking) return;
+    let done!: () => void;
+    checking = new Promise<void>((r) => { done = r; });
+    let saved: Record<string, unknown> | null | undefined;
+    try {
+      saved = (await store.get(RUN_KEY)) as Record<string, unknown> | null | undefined;
+    } finally {
+      checking = null;
+      done();
+    }
+    if (!saved?.activeRunId || busy) return;
     busy = true;
     try {
-      const saved = await store.get(RUN_KEY);
-      if (!saved?.activeRunId) return;
       // the server keeps the run's backlog while it runs: replay from the start for the full reply
       await follow(String(saved.activeRunId), -1);
     } finally {
