@@ -53,7 +53,7 @@ const timeLabel = (ms: number) => {
 };
 const warn = (msg: string, e?: unknown) => (e === undefined ? console.warn(`[hermes-wa] ${msg}`) : console.warn(`[hermes-wa] ${msg}`, e));
 
-export type Injector = { stop(): void; routeEvent(e: Event): void; forward(m: ForwardedMessage, mode: "send" | "comment"): void; isOpen(): boolean };
+export type Injector = { stop(): void; routeEvent(e: Event): void; forward(m: ForwardedMessage, mode: "send" | "comment"): void; isOpen(): boolean; close(): void };
 
 export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   const win = doc.defaultView!;
@@ -324,6 +324,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
 
   const api: Injector = {
     isOpen: () => open,
+    close: () => hide(),
     forward(m, mode) {
       show();
       if (!open) return;

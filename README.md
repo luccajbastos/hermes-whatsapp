@@ -13,7 +13,15 @@ Para usar, o PC e o celular precisam estar na Tailscale.
 
 ### Comentar mensagens com o agente
 
-Numa conversa real, abra o menu ∨ de uma mensagem de texto (ou clique com o botão direito) e escolha **Comentar com o Clipador**. A conversa do agente abre com a mensagem citada acima do campo; escreva o comentário e envie, os dois vão juntos. O ✕ cancela. Só texto por enquanto.
+Numa conversa real, abra o menu ∨ de uma mensagem de texto (ou clique com o botão direito) e escolha **Comentar com o Clipador** (há um item por agente; com mais de três, **Comentar com…** mostra a lista). A conversa do agente abre com a mensagem citada acima do campo; escreva o comentário e envie, os dois vão juntos. O ✕ cancela. Só texto por enquanto.
+
+### Vários agentes e cores
+
+Nas configurações da extensão (botão direito no ícone → **Opções**), **+ Adicionar agente** cria outro contato: nome, endereço `https://…:10000/p/<perfil>`, chave do perfil (`API_SERVER_KEY` do `.env` dele), foto, descrição e cor. A cor pinta os balões do agente, a foto e a etiqueta IA; os seus balões continuam verdes. Clique em **Salvar** e recarregue o WhatsApp. Remover um agente não apaga a conversa dele no Hermes. Os agentes precisam estar no mesmo Hermes (`hermes.tail9f4409.ts.net:10000`, mudando só o `/p/<perfil>`): é o único endereço que a extensão tem permissão para acessar.
+
+### Sobre o agente
+
+Clique no nome ou na foto no topo da conversa do agente: abre à direita o modelo, a descrição, os agendamentos (quando rodam, próxima e última execução com ✓/✗, pausados) e as habilidades. Só leitura. O primeiro Esc fecha o Sobre, o segundo a conversa.
 
 Para ler a chave na VPS:
 ```

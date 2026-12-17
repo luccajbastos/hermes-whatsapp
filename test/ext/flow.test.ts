@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { handleConnection } from "../../src/ext/worker";
 import { DEFAULT_AGENT } from "../../src/ext/config";
 import { createConversation } from "../../src/core/conversation";
@@ -91,5 +92,59 @@ test("bug: Enter routed through the key shield and injector shows the message as
     release();
     shield.uninstall();
     inj.stop();
+  }
+});
+
+test("two agents end to end: each contact opens its own conversation, sends with its own key, and one closes the other", async () => {
+  const { startAgents } = await import("../../src/ext/agents");
+  document.body.innerHTML = readFileSync("test/fixtures/wa-dom.html", "utf8");
+  const keys: string[] = [];
+  const sent: [string, unknown][] = [];
+  const store = new Map<string, unknown>();
+  const AG = {
+    a: { ...DEFAULT_AGENT, id: "a", name: "Alfa", apiKey: "k-a", color: "#2b5278" },
+    b: { ...DEFAULT_AGENT, id: "b", name: "Bravo", apiKey: "k-b", baseUrl: "https://h/p/bravo" },
+  };
+  const connect = (id: string) => {
+    const [content, worker] = portPair();
+    handleConnection(worker, {
+      getAgent: async (x) => (AG as Record<string, typeof AG.a>)[x],
+      store: { get: async (k) => store.get(k), set: async (k, v) => { store.set(k, v); } },
+      createClient: (cfg) => {
+        keys.push(cfg.apiKey);
+        return {
+          ensureSession: async () => "S-" + cfg.apiKey, getMessages: async () => [],
+          startRun: async (sid: string, text: unknown) => { sent.push([sid, text]); return "r"; },
+          streamRun: async (_r: string, _s: number, on: (e: any) => void) => { on({ seq: 1, event: "run.completed", data: {} }); },
+          getRun: async () => ({ status: "completed" }), approve: async () => {}, stopRun: async () => {},
+          listModels: async () => ["m"], listJobs: async () => [], listSkills: async () => [],
+        } as unknown as HermesClient;
+      },
+      createConversation, every: () => () => {},
+    }, id);
+    return content;
+  };
+  const wired = startAgents(document, [{ id: "a", name: "Alfa", color: "#2b5278" }, { id: "b", name: "Bravo" }], connect, { mount: mountChatView });
+  try {
+    await tick();
+    const contacts = [...document.querySelectorAll<HTMLElement>(".hwa-contact")];
+    expect(contacts.map((c) => c.id)).toEqual(["hwa-contact-a", "hwa-contact-b"]);
+    contacts[1].click();
+    await tick();
+    const pb = document.getElementById("hwa-panel-b")!;
+    const ta = pb.querySelector<HTMLTextAreaElement>("textarea.hwa-input")!;
+    ta.value = "oi bravo";
+    (pb.querySelector(".hwa-send") as HTMLElement).click();
+    await tick();
+    expect(sent).toEqual([["S-k-b", "oi bravo"]]);
+    expect(keys).toContain("k-a");
+    // the menu path opens agent A and closes B
+    wired.comment("a", { author: "Ana", when: "x", chat: "Ana", text: "olha" });
+    await tick();
+    expect(document.getElementById("hwa-panel-b")!.style.display).toBe("none");
+    expect(document.getElementById("hwa-panel-a")!.dataset.hwaColor).toBe("#2b5278");
+    expect(document.getElementById("hwa-panel-a")!.style.display).not.toBe("none");
+  } finally {
+    wired.stop();
   }
 });

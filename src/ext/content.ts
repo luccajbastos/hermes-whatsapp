@@ -1,10 +1,9 @@
 import { mountChatView } from "../ui/chatView";
-import { createRemoteConversation, portName } from "./bridge";
+import { portName } from "./bridge";
+import { startAgents } from "./agents";
 import type { PublicAgent } from "./config";
-import { startInjector } from "./wa/injector";
 import { findAnchors } from "./wa/selectors";
 import { installKeyShield } from "./keyShield";
-import { startMessageMenu } from "./wa/messageMenu";
 import { syncWallpaper, waSkin } from "./wa/waSkin";
 
 // document_start: must be registered before WhatsApp's own key listeners (see keyShield.ts)
@@ -36,31 +35,14 @@ async function main() {
     return;
   }
   const agents: PublicAgent[] = await chrome.runtime.sendMessage({ type: "hwa:agents" }).catch(() => []);
-  const first = agents[0];
-  if (!first) { console.warn("[hermes-wa] nenhum agente configurado nas opções"); return; }
-  const conversation = createRemoteConversation(() => chrome.runtime.connect({ name: portName(first.id) }));
-  let started = false; // the worker re-announces the agent on every reconnect
-  conversation.onAgent((agent) => {
-    if (started) return;
-    started = true;
-    const injector = startInjector(document, {
-      mount: (root, conv, o) => mountChatView(root, conv, o, waSkin),
-      conversation,
-      agentName: agent.name,
-      agentId: first.id,
-      order: 0,
-      avatarUrl: agent.avatarUrl,
-      onVisibility: (v) => conversation.setVisible(v),
-      onShow: (panel) => syncWallpaper(document, panel),
-    });
-    routeEvent = (e) => injector.routeEvent(e);
-    try {
-      const menu = startMessageMenu(document, { agentName: agent.name, onForward: (m, mode) => injector.forward(m, mode) });
-      document.addEventListener("hwa:instance", () => menu.stop(), { once: true });
-    } catch (e) {
-      console.warn("[hermes-wa] não consegui ligar o encaminhamento pelo menu", e);
-    }
+  if (!agents?.length) { console.warn("[hermes-wa] nenhum agente configurado nas opções"); return; }
+  const wired = startAgents(document, agents, (id) => chrome.runtime.connect({ name: portName(id) }), {
+    mount: mountChatView,
+    skin: waSkin,
+    onShow: (panel) => syncWallpaper(document, panel),
   });
+  routeEvent = (e) => wired.routeEvent(e);
+  document.addEventListener(INSTANCE, () => wired.stop(), { once: true });
 }
 
 main().catch((e) => console.warn("[hermes-wa] falha ao iniciar", e));

@@ -15,10 +15,10 @@ function openNativeMenu(onMessage: string | null) {
   document.getElementById("wa-popovers-bucket")!.append(menu);
   return menu.querySelector('[role="menu"]') as HTMLElement;
 }
-function setup() {
+function setup(agents = [{ id: "a", name: "Clipador" }]) {
   document.body.innerHTML = readFileSync("test/fixtures/wa-chat.html", "utf8");
   const calls: [string, string, string][] = [];
-  stop = startMessageMenu(document, { agentName: "Clipador", onForward: (m, mode) => calls.push([m.author, m.text, mode]) }).stop;
+  stop = startMessageMenu(document, { agents, onComment: (id, m) => calls.push([m.author, m.text, id]) }).stop;
   return { calls };
 }
 const labels = (menu: HTMLElement) => [...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.getAttribute("aria-label"));
@@ -40,7 +40,7 @@ test("choosing an item forwards that message in that mode and closes the menu", 
   const menu = openNativeMenu(".msg-a-menu");
   await flush();
   (menu.querySelector('[aria-label="Comentar com o Clipador"]') as HTMLElement).click();
-  expect(calls).toEqual([["Ana Souza", "Viu o corte do Podpah? 😂\nFicou ótimo", "comment"]]);
+  expect(calls).toEqual([["Ana Souza", "Viu o corte do Podpah? 😂\nFicou ótimo", "a"]]);
   expect(getComputedStyle(menu.parentElement!).display).toBe("none");
 });
 
@@ -50,7 +50,7 @@ test("right-click on a message (context menu) works the same way", async () => {
   const menu = openNativeMenu(null);
   await flush();
   (menu.querySelector('[aria-label="Comentar com o Clipador"]') as HTMLElement).click();
-  expect(calls[0]).toEqual(["+55 69 9999-0000", "sim", "comment"]);
+  expect(calls[0]).toEqual(["+55 69 9999-0000", "sim", "a"]);
 });
 
 test("no items for messages without text, nor for menus that are not about a message", async () => {
@@ -102,4 +102,27 @@ test("a menu that the new item pushes past the bottom of the window is moved up 
   menu.innerHTML = ["Reply", "Forward", "Delete"].map(ITEM).join("");
   await flush();
   expect(wrap.style.translate).toBe("0px -88px"); // 980 - 900 + 8 px margin
+});
+
+test("two agents: one Comentar item per agent, in settings order, right after Forward", async () => {
+  const { calls } = setup([{ id: "a", name: "Clipador" }, { id: "b", name: "Bravo" }]);
+  const menu = openNativeMenu(".msg-a-menu");
+  await flush();
+  expect(labels(menu)).toEqual(["Reply", "Copy", "React", "Forward", "Comentar com o Clipador", "Comentar com o Bravo", "Pin", "Delete"]);
+  (menu.querySelector('[aria-label="Comentar com o Bravo"]') as HTMLElement).click();
+  expect(calls.map((c) => c[2])).toEqual(["b"]);
+});
+
+test("more than three agents: one 'Comentar com…' item that turns the menu into the agent list", async () => {
+  const agents = ["A", "B", "C", "D"].map((n) => ({ id: n.toLowerCase(), name: n }));
+  const { calls } = setup(agents);
+  const menu = openNativeMenu(".msg-a-menu");
+  await flush();
+  expect(labels(menu)).toEqual(["Reply", "Copy", "React", "Forward", "Comentar com…", "Pin", "Delete"]);
+  (menu.querySelector('[aria-label="Comentar com…"]') as HTMLElement).click();
+  const visible = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((b) => b.style.display !== "none").map((b) => b.getAttribute("aria-label"));
+  expect(visible).toEqual(["Comentar com o A", "Comentar com o B", "Comentar com o C", "Comentar com o D"]);
+  expect(calls).toHaveLength(0);
+  (menu.querySelector('[aria-label="Comentar com o C"]') as HTMLElement).click();
+  expect(calls.map((c) => c[2])).toEqual(["c"]);
 });
