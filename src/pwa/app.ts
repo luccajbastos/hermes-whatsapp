@@ -15,7 +15,7 @@ const LOGIN_CSS = `
 .hwa-login-box { max-width: 360px; margin: 18vh auto 0; padding: 24px; font: 15px "Segoe UI", Roboto, Arial, sans-serif; color: #111b21; text-align: center; }
 .hwa-login-box h1 { font-size: 20px; font-weight: 500; }
 .hwa-login-box input { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #d1d7db; border-radius: 8px; font: inherit; margin: 16px 0 12px; }
-.hwa-login-box button { width: 100%; padding: 12px; border: 0; border-radius: 22px; background: #00a884; color: #fff; font: inherit; }
+.hwa-login-box button { width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 22px; background: #00a884; color: #fff; font: inherit; }
 .hwa-login-msg { color: #c0392b; min-height: 20px; margin-top: 10px; }
 .hwa-logout { background: none; border: 0; color: inherit; opacity: .7; font: 13px inherit; cursor: pointer; padding: 8px; }
 @media (prefers-color-scheme: dark) { .hwa-login-box { color: #e9edef; } .hwa-login-box input { background: #2a3942; color: #e9edef; border-color: #2a3942; } body { background: #111b21; } }
@@ -59,6 +59,16 @@ export function startPwa(doc: Document, deps: PwaDeps) {
     host.append(box);
   }
 
+  function showRetry(apiKey: string, message: string) {
+    host.replaceChildren();
+    const box = doc.createElement("div");
+    box.className = "hwa-login-box";
+    box.innerHTML = `<h1>Não deu para abrir a conversa</h1><div class="hwa-login-msg"></div><button class="hwa-retry">Tentar de novo</button>`;
+    box.querySelector(".hwa-login-msg")!.textContent = message;
+    box.querySelector<HTMLButtonElement>(".hwa-retry")!.onclick = () => void showChat(apiKey);
+    host.append(box);
+  }
+
   async function showChat(apiKey: string) {
     host.replaceChildren();
     const client = createHermesClient({ baseUrl, apiKey }, deps.fetch);
@@ -67,7 +77,7 @@ export function startPwa(doc: Document, deps: PwaDeps) {
       sessionId = await client.ensureSession(SESSION_TITLE);
     } catch (e) {
       if (e instanceof HermesError && e.kind === "auth") { deps.storage.removeItem(KEY_ITEM); return showLogin("Chave recusada pelo Hermes."); }
-      return showLogin(errorText(e));
+      return showRetry(apiKey, errorText(e)); // keep the saved key: Tailscale may still be connecting
     }
     const prefix = `hwa.run:${sessionId}:`;
     const store: KeyValueStore = {

@@ -71,3 +71,19 @@ test("Sair forgets the key and returns to the key screen", async () => {
   expect(localStorage.getItem("hwa.apiKey")).toBeNull();
   expect(document.body.textContent).toContain("Cole a chave do Hermes");
 });
+
+test("I8: a network failure at startup keeps the key and offers 'Tentar de novo'", async () => {
+  localStorage.setItem("hwa.apiKey", "boa");
+  let down = true;
+  const f = fakeFetch();
+  const impl = (async (u: string, i?: RequestInit) => { if (down) throw new TypeError("Failed to fetch"); return f.impl(u, i); }) as unknown as typeof fetch;
+  startPwa(document, { fetch: impl, origin: ORIGIN, storage: localStorage });
+  await flush();
+  expect(localStorage.getItem("hwa.apiKey")).toBe("boa");
+  expect(document.body.textContent).toContain("Sem conexão");
+  expect(document.querySelector("input.hwa-key")).toBeNull();
+  down = false;
+  (document.querySelector("button.hwa-retry") as HTMLButtonElement).click();
+  await flush();
+  expect(document.querySelector(".hwa-msg .hwa-text")!.textContent).toBe("olá");
+});
