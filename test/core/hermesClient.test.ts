@@ -129,3 +129,16 @@ test("403 becomes kind forbidden (origin blocked), not auth", async () => {
   const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
   await expect(c.listModels()).rejects.toMatchObject({ kind: "forbidden", status: 403 });
 });
+
+test("I2: a silent stream is aborted after the idle timeout as a network error", async () => {
+  const body = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(": open\n\n")); /* then silence */ } });
+  const f = fakeFetch({ "GET /v1/runs/R/events?last_seq=-1": () => new Response(body) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl, { streamIdleMs: 50 });
+  await expect(c.streamRun("R", -1, () => {})).rejects.toMatchObject({ kind: "network" });
+});
+
+test("I2: plain requests time out as network errors", async () => {
+  const impl = ((_u: string, init: RequestInit = {}) => !init.signal ? new Promise(() => {}) : new Promise((_r, rej) => init.signal!.addEventListener("abort", () => rej(new DOMException("timeout", "TimeoutError"))))) as unknown as typeof fetch;
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, impl, { requestTimeoutMs: 50 });
+  await expect(c.listModels()).rejects.toMatchObject({ kind: "network" });
+});

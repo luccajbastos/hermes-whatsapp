@@ -57,7 +57,7 @@ export function handleConnection(port: PortLike, deps: WorkerDeps): void {
       stopTimer = null;
       if (m.visible) {
         await ensureInit();
-        if (conv) { void conv.refresh(); stopTimer = deps.every(REFRESH_MS, () => void conv?.refresh()); }
+        if (conv) { void conv.refresh(); void conv.resume(); stopTimer = deps.every(REFRESH_MS, () => void conv?.refresh()); }
       }
     } else if (m?.type === "call" && !conv) {
       await ensureInit();

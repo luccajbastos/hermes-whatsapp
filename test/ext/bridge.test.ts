@@ -4,7 +4,7 @@ import type { Conversation, ViewState } from "../../src/core/conversation";
 
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1 };
+const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null };
 
 function realishConv() {
   let s = { ...base };

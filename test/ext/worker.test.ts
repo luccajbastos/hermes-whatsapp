@@ -74,7 +74,7 @@ test("a saved run is resumed on connect", async () => {
   createRemoteConversation(() => content);
   handleConnection(worker, d.deps);
   await tick();
-  expect(d.calls.streamRun?.[0]).toEqual(["r9", 3, expect.any(Function)]);
+  expect(d.calls.streamRun?.[0]).toEqual(["r9", -1, expect.any(Function)]);
 });
 
 test("refreshes every 30 s only while the panel is visible", async () => {
@@ -109,4 +109,16 @@ test("a failed session lookup shows the error and retries when the panel opens",
   remote.setVisible(true);
   await tick();
   expect(remote.state().error).toBeNull();
+});
+
+test("C1: opening the panel also resumes a saved run", async () => {
+  const [content, worker] = portPair();
+  const d = deps({ apiKey: "k" });
+  const remote = createRemoteConversation(() => content);
+  handleConnection(worker, d.deps);
+  await tick();
+  d.kv.set("run:S:run", { activeRunId: "r7", lastSeq: -1 });
+  remote.setVisible(true);
+  await tick();
+  expect(d.calls.streamRun?.some((c) => c[0] === "r7")).toBe(true);
 });

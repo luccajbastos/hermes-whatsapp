@@ -8,16 +8,22 @@ export type RunStatus = { status: string; output?: string; error?: string };
 
 export type HermesClient = ReturnType<typeof createHermesClient>;
 
-export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fetch) {
-  const base = cfg.baseUrl.replace(/\/+$/, "");
+export type ClientOptions = { requestTimeoutMs?: number; streamIdleMs?: number };
 
-  async function request(path: string, init: RequestInit = {}): Promise<Response> {
+export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fetch, opts: ClientOptions = {}) {
+  const base = cfg.baseUrl.replace(/\/+$/, "");
+  const requestTimeoutMs = opts.requestTimeoutMs ?? 20_000;
+  // The server sends ": keepalive" every 10 s; silence longer than this means a dead connection.
+  const streamIdleMs = opts.streamIdleMs ?? 35_000;
+
+  async function request(path: string, init: RequestInit = {}, timeout = true): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${cfg.apiKey}`);
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     let res: Response;
     try {
-      res = await fetchImpl(base + path, { ...init, headers });
+      const signal = timeout && !init.signal ? AbortSignal.timeout(requestTimeoutMs) : init.signal;
+      res = await fetchImpl(base + path, { ...init, headers, signal });
     } catch (e) {
       throw new HermesError("network", e instanceof Error ? e.message : String(e));
     }
@@ -83,9 +89,30 @@ export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fet
   }
 
   async function streamRun(runId: string, lastSeq: number, onEvent: (e: RunEvent) => void, signal?: AbortSignal): Promise<void> {
-    const res = await request(`/v1/runs/${encodeURIComponent(runId)}/events?last_seq=${lastSeq}`, { signal });
+    const ctrl = new AbortController();
+    const onOuterAbort = () => ctrl.abort();
+    signal?.addEventListener("abort", onOuterAbort);
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let idled = false;
+    let liveReader: ReadableStreamDefaultReader<string> | null = null;
+    const arm = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { idled = true; ctrl.abort(); liveReader?.cancel().catch(() => {}); }, streamIdleMs);
+    };
+    arm();
+    let res: Response;
+    try {
+      res = await request(`/v1/runs/${encodeURIComponent(runId)}/events?last_seq=${lastSeq}`, { signal: ctrl.signal }, false);
+    } catch (e) {
+      clearTimeout(idleTimer);
+      signal?.removeEventListener("abort", onOuterAbort);
+      if (idled) throw new HermesError("network", "O Hermes parou de responder.");
+      throw e;
+    }
+    if (!res.body) { clearTimeout(idleTimer); return; }
     if (!res.body) return;
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    liveReader = reader;
     let carry = "";
     try {
       for (;;) {
@@ -94,9 +121,14 @@ export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fet
           chunk = await reader.read();
         } catch (e) {
           if (signal?.aborted) return;
+          if (idled) throw new HermesError("network", "O Hermes parou de responder.");
           throw new HermesError("network", e instanceof Error ? e.message : String(e));
         }
-        if (chunk.done) return;
+        arm();
+        if (chunk.done) {
+          if (idled) throw new HermesError("network", "O Hermes parou de responder.");
+          return;
+        }
         const r = parseSse(chunk.value, carry);
         carry = r.carry;
         for (const ev of r.events) {
@@ -105,6 +137,8 @@ export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fet
         }
       }
     } finally {
+      clearTimeout(idleTimer);
+      signal?.removeEventListener("abort", onOuterAbort);
       reader.cancel().catch(() => {});
     }
   }

@@ -13,6 +13,8 @@ export type ViewState = {
   error: string | null;
   activeRunId: string | null;
   lastSeq: number;
+  /** A send that never reached Hermes: the view puts it back in the composer. */
+  failedSend: { text: string; images: string[] } | null;
 };
 
 export type KeyValueStore = { get(k: string): Promise<any>; set(k: string, v: any): Promise<void> };
@@ -44,11 +46,17 @@ export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export function createConversation(client: RunClient, sessionId: string, store: KeyValueStore): Conversation {
+export type ConversationOptions = { retryDelayMs?: number; maxRetries?: number };
+
+export function createConversation(client: RunClient, sessionId: string, store: KeyValueStore, opts: ConversationOptions = {}): Conversation {
+  const retryDelayMs = opts.retryDelayMs ?? 2_000;
+  const maxRetries = opts.maxRetries ?? 3;
   let s: ViewState = {
     messages: [], pending: null, streamingText: "", typing: false, toolStatus: null,
-    approval: null, error: null, activeRunId: null, lastSeq: -1,
+    approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null,
   };
+  let busy = false; // a send or a follow is in flight (guards against double runs)
+  let stickyError = false; // run/send errors survive the periodic refresh; connection errors do not
   const subs = new Set<(s: ViewState) => void>();
   const set = (patch: Partial<ViewState>) => {
     s = { ...s, ...patch };
@@ -58,26 +66,37 @@ export function createConversation(client: RunClient, sessionId: string, store: 
   async function refresh() {
     try {
       const messages = await client.getMessages(sessionId);
-      set({ messages, error: null });
+      set(stickyError ? { messages } : { messages, error: null });
     } catch (e) {
-      set({ error: errorText(e) });
+      if (!stickyError) set({ error: errorText(e) });
     }
   }
 
   async function finish(error: string | null) {
     await store.set(RUN_KEY, null);
+    stickyError = !!error;
     await refresh();
-    set({ pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, activeRunId: null, lastSeq: -1, error });
+    set({ pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, activeRunId: null, lastSeq: -1, ...(error ? { error } : {}) });
   }
 
+  /** Stop following without forgetting the saved run (resume() picks it up later). */
+  function detachRun(error: string) {
+    stickyError = false;
+    set({ pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, activeRunId: null, error });
+  }
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
   function onEvent(runId: string, e: RunEvent): string | null {
+    // Deltas are not shown (the reply appears only when complete) and are not persisted:
+    // resume() replays the run from the start anyway.
+    if (e.event === "message.delta") return null;
     if (e.seq >= 0) {
-      set({ lastSeq: e.seq });
+      s = { ...s, lastSeq: e.seq };
       void store.set(RUN_KEY, { activeRunId: runId, lastSeq: e.seq });
     }
     const d = e.data;
     switch (e.event) {
-      case "message.delta": set({ streamingText: s.streamingText + String(d.delta ?? "") }); break;
       case "tool.started": set({ toolStatus: `usando: ${String(d.tool ?? "ferramenta")}` }); break;
       case "tool.completed": set({ toolStatus: null }); break;
       case "approval.request":
@@ -94,10 +113,11 @@ export function createConversation(client: RunClient, sessionId: string, store: 
     return TERMINAL.has(e.event) ? e.event : null;
   }
 
-  async function follow(runId: string, fromSeq: number) {
-    set({ activeRunId: runId, typing: true, lastSeq: fromSeq });
+  async function follow(runId: string, fromSeq: number, attempt = 0): Promise<void> {
+    set({ activeRunId: runId, typing: true, lastSeq: fromSeq, streamingText: fromSeq < 0 ? "" : s.streamingText });
     let terminal: string | null = null;
     let failure: string | null = null;
+    let dropped: unknown = null;
     try {
       await client.streamRun(runId, fromSeq, (e) => {
         const t = onEvent(runId, e);
@@ -107,49 +127,57 @@ export function createConversation(client: RunClient, sessionId: string, store: 
         }
       });
     } catch (e) {
-      if (e instanceof HermesError && e.kind === "not_found") {
-        // Run is gone from the live stream table: fall through to the status check.
-      } else {
-        set({ typing: false, toolStatus: null, error: errorText(e) });
-        return; // keep the saved run so resume() can pick it up
-      }
+      if (!(e instanceof HermesError && e.kind === "not_found")) dropped = e;
     }
     if (!terminal) {
+      let st: { status: string; error?: string } | null = null;
       try {
-        const st = await client.getRun(runId);
-        if (!TERMINAL_STATUS.has(st.status)) {
-          set({ typing: false, error: "A resposta ainda está em andamento no Hermes. Reabra a conversa para acompanhar." });
-          return;
-        }
-        if (st.status === "failed") failure = st.error ?? "O agente falhou.";
+        st = await client.getRun(runId);
       } catch (e) {
-        if (!(e instanceof HermesError && e.kind === "not_found")) {
-          set({ typing: false, error: errorText(e) });
-          return;
-        }
+        if (!(e instanceof HermesError && e.kind === "not_found")) return detachRun(errorText(dropped ?? e));
       }
+      if (st && !TERMINAL_STATUS.has(st.status)) {
+        // Still running on Hermes: follow again (full replay), a few times, then let resume() take over.
+        if (attempt < maxRetries) { await sleep(retryDelayMs); return follow(runId, -1, attempt + 1); }
+        return detachRun("A resposta ainda está em andamento no Hermes. Ela aparece aqui quando terminar.");
+      }
+      if (st?.status === "failed") failure = st.error ?? "O agente falhou.";
     }
     await finish(failure);
   }
 
   async function send(text: string, images: string[]) {
-    if (s.activeRunId) return;
-    set({ pending: { text, images }, typing: true, error: null, streamingText: "", toolStatus: null });
-    let runId: string;
+    if (busy) return;
+    busy = true;
     try {
-      runId = await client.startRun(sessionId, text, images);
-    } catch (e) {
-      set({ typing: false, error: errorText(e) });
-      return;
+      stickyError = false;
+      set({ pending: { text, images }, failedSend: null, typing: true, error: null, streamingText: "", toolStatus: null });
+      let runId: string;
+      try {
+        runId = await client.startRun(sessionId, text, images);
+      } catch (e) {
+        stickyError = true;
+        set({ pending: null, typing: false, failedSend: { text, images }, error: errorText(e) });
+        return;
+      }
+      await store.set(RUN_KEY, { activeRunId: runId, lastSeq: -1 });
+      await follow(runId, -1);
+    } finally {
+      busy = false;
     }
-    await store.set(RUN_KEY, { activeRunId: runId, lastSeq: -1 });
-    await follow(runId, -1);
   }
 
   async function resume() {
-    const saved = await store.get(RUN_KEY);
-    if (!saved?.activeRunId || s.activeRunId) return;
-    await follow(String(saved.activeRunId), Number(saved.lastSeq ?? -1));
+    if (busy) return;
+    busy = true;
+    try {
+      const saved = await store.get(RUN_KEY);
+      if (!saved?.activeRunId) return;
+      // the server keeps the run's backlog while it runs: replay from the start for the full reply
+      await follow(String(saved.activeRunId), -1);
+    } finally {
+      busy = false;
+    }
   }
 
   async function answerApproval(choice: string) {

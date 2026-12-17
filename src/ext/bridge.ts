@@ -27,7 +27,7 @@ export type ToContent =
 
 export const EMPTY_STATE: ViewState = {
   messages: [], pending: null, streamingText: "", typing: false, toolStatus: null,
-  approval: null, error: null, activeRunId: null, lastSeq: -1,
+  approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null,
 };
 
 const PING_MS = 20_000;

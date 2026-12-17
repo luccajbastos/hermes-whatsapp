@@ -2,7 +2,7 @@
 import { mountChatView } from "../../src/ui/chatView";
 import type { Conversation, ViewState } from "../../src/core/conversation";
 
-const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1 };
+const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null };
 
 function fakeConv(initial: Partial<ViewState> = {}) {
   let s: ViewState = { ...base, ...initial };
