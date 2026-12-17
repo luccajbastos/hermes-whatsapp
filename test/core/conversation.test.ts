@@ -1,0 +1,195 @@
+import { createConversation, type KeyValueStore } from "../../src/core/conversation";
+import { HermesError, type ChatMessage, type RunEvent } from "../../src/core/types";
+import type { HermesClient } from "../../src/core/hermesClient";
+
+const msg = (id: string, role: "user" | "assistant", text: string): ChatMessage => ({ id, role, text, images: [], at: Number(id) });
+const ev = (seq: number, event: string, data: Record<string, unknown> = {}): RunEvent => ({ seq, event, data: { event, seq, ...data } });
+
+function memStore(init: Record<string, unknown> = {}): KeyValueStore & { data: Record<string, unknown> } {
+  const data = { ...init };
+  return { data, get: async (k) => data[k], set: async (k, v) => { data[k] = v; } };
+}
+
+type Script = { events?: RunEvent[]; error?: unknown };
+function fakeClient(opts: { history?: ChatMessage[][]; runs?: Script[]; startError?: unknown; getRun?: () => Promise<any> } = {}) {
+  const history = opts.history ?? [[]];
+  let h = 0;
+  const runs = opts.runs ?? [];
+  let r = 0;
+  const calls: Record<string, unknown[][]> = {};
+  const rec = (name: string, args: unknown[]) => { (calls[name] ??= []).push(args); };
+  const client = {
+    getMessages: async (...a: unknown[]) => { rec("getMessages", a); return history[Math.min(h++, history.length - 1)]; },
+    startRun: async (...a: unknown[]) => { rec("startRun", a); if (opts.startError) throw opts.startError; return "r1"; },
+    streamRun: async (runId: string, lastSeq: number, onEvent: (e: RunEvent) => void) => {
+      rec("streamRun", [runId, lastSeq]);
+      const s = runs[r++] ?? {};
+      for (const e of s.events ?? []) onEvent(e);
+      if (s.error) throw s.error;
+    },
+    getRun: async (...a: unknown[]) => { rec("getRun", a); return opts.getRun ? opts.getRun() : { status: "completed" }; },
+    approve: async (...a: unknown[]) => { rec("approve", a); },
+    stopRun: async (...a: unknown[]) => { rec("stopRun", a); },
+  } as unknown as HermesClient;
+  return { client, calls };
+}
+
+test("send shows the message as pending and typing, then streams and settles on completion", async () => {
+  const states: any[] = [];
+  const { client, calls } = fakeClient({
+    history: [[msg("1", "user", "oi"), msg("2", "assistant", "olá!")]],
+    runs: [{ events: [ev(0, "message.delta", { delta: "ol" }), ev(1, "message.delta", { delta: "á!" }), ev(2, "run.completed", { output: "olá!" })] }],
+  });
+  const conv = createConversation(client, "S", memStore());
+  conv.subscribe((s) => states.push(s));
+  await conv.send("oi", []);
+  expect(states.find((s) => s.pending?.text === "oi" && s.typing)).toBeTruthy();
+  expect(states.some((s) => s.streamingText === "olá!")).toBe(true);
+  const end = conv.state();
+  expect(end).toMatchObject({ pending: null, streamingText: "", typing: false, activeRunId: null });
+  expect(end.messages.map((m) => m.text)).toEqual(["oi", "olá!"]);
+  expect(calls.startRun[0]).toEqual(["S", "oi", []]);
+});
+
+test("tool events set and clear the tool status", async () => {
+  const states: any[] = [];
+  const { client } = fakeClient({ runs: [{ events: [ev(0, "tool.started", { tool: "terminal" }), ev(1, "tool.completed", { tool: "terminal" }), ev(2, "run.completed")] }] });
+  const conv = createConversation(client, "S", memStore());
+  conv.subscribe((s) => states.push(s.toolStatus));
+  await conv.send("x", []);
+  expect(states).toContain("usando: terminal");
+  expect(conv.state().toolStatus).toBeNull();
+});
+
+test("approval.request is exposed and answerApproval sends the choice and clears it", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { client, calls } = fakeClient();
+  (client as any).streamRun = async (_id: string, _s: number, onEvent: (e: RunEvent) => void) => {
+    onEvent(ev(0, "approval.request", { request_id: "req_1", command: "rm x", description: "Apagar", choices: ["once", "deny"] }));
+    await gate;
+    onEvent(ev(1, "run.completed"));
+  };
+  const conv = createConversation(client, "S", memStore());
+  const sending = conv.send("apaga", []);
+  await new Promise((r) => setTimeout(r, 0));
+  expect(conv.state().approval).toEqual({ runId: "r1", requestId: "req_1", command: "rm x", description: "Apagar", choices: ["once", "deny"] });
+  await conv.answerApproval("deny");
+  expect(calls.approve[0]).toEqual(["r1", "deny", "req_1"]);
+  expect(conv.state().approval).toBeNull();
+  release();
+  await sending;
+});
+
+test("run.failed shows the error and stops typing", async () => {
+  const { client } = fakeClient({ runs: [{ events: [ev(0, "run.failed", { error: "modelo fora do ar" })] }] });
+  const conv = createConversation(client, "S", memStore());
+  await conv.send("x", []);
+  expect(conv.state()).toMatchObject({ error: "modelo fora do ar", typing: false, activeRunId: null });
+});
+
+test("network error on send keeps the pending text and shows the Tailscale hint", async () => {
+  const { client } = fakeClient({ startError: new HermesError("network", "Failed to fetch") });
+  const conv = createConversation(client, "S", memStore());
+  await conv.send("oi", []);
+  expect(conv.state()).toMatchObject({ error: "Sem conexão com o Hermes. O Tailscale está ligado?", typing: false, pending: { text: "oi", images: [] } });
+});
+
+test("auth and server errors have their own messages", async () => {
+  const a = createConversation(fakeClient({ startError: new HermesError("auth", "x", 401) }).client, "S", memStore());
+  await a.send("oi", []);
+  expect(a.state().error).toBe("Chave da API recusada pelo Hermes.");
+  const s = createConversation(fakeClient({ startError: new HermesError("server", "x", 502) }).client, "S", memStore());
+  await s.send("oi", []);
+  expect(s.state().error).toBe("O Hermes respondeu com erro (502).");
+});
+
+test("run id and last seq are persisted on every event", async () => {
+  const store = memStore();
+  const seen: unknown[] = [];
+  const { client } = fakeClient();
+  (client as any).streamRun = async (_id: string, _s: number, onEvent: (e: RunEvent) => void) => {
+    onEvent(ev(0, "message.delta", { delta: "a" }));
+    seen.push(structuredClone(store.data.run));
+    onEvent(ev(1, "run.completed"));
+  };
+  const conv = createConversation(client, "S", store);
+  await conv.send("x", []);
+  expect(seen[0]).toEqual({ activeRunId: "r1", lastSeq: 0 });
+  expect(store.data.run).toBeNull();
+});
+
+test("resume follows a saved run from its last seq", async () => {
+  const { client, calls } = fakeClient({ runs: [{ events: [ev(6, "run.completed")] }] });
+  const conv = createConversation(client, "S", memStore({ run: { activeRunId: "r1", lastSeq: 5 } }));
+  await conv.resume();
+  expect(calls.streamRun[0]).toEqual(["r1", 5]);
+  expect(conv.state().activeRunId).toBeNull();
+});
+
+test("resume of a run the server no longer streams checks its status and reloads history", async () => {
+  const store = memStore({ run: { activeRunId: "r1", lastSeq: 5 } });
+  const { client, calls } = fakeClient({
+    history: [[msg("1", "user", "longa"), msg("2", "assistant", "pronto")]],
+    runs: [{ error: new HermesError("not_found", "gone", 404) }],
+  });
+  const conv = createConversation(client, "S", store);
+  await conv.resume();
+  expect(calls.getRun).toHaveLength(1);
+  expect(conv.state().messages.map((m) => m.text)).toEqual(["longa", "pronto"]);
+  expect(store.data.run).toBeNull();
+});
+
+test("a stream that ends without a terminal event falls back to the run status", async () => {
+  const { client, calls } = fakeClient({ runs: [{ events: [ev(0, "message.delta", { delta: "a" })] }], getRun: async () => ({ status: "completed" }) });
+  const conv = createConversation(client, "S", memStore());
+  await conv.send("x", []);
+  expect(calls.getRun).toHaveLength(1);
+  expect(conv.state()).toMatchObject({ typing: false, activeRunId: null });
+});
+
+test("network drop mid-run keeps the saved run so resume can pick it up", async () => {
+  const store = memStore();
+  const { client } = fakeClient({ runs: [{ events: [ev(0, "message.delta", { delta: "a" })], error: new HermesError("network", "reset") }] });
+  const conv = createConversation(client, "S", store);
+  await conv.send("x", []);
+  expect(conv.state().error).toBe("Sem conexão com o Hermes. O Tailscale está ligado?");
+  expect(store.data.run).toEqual({ activeRunId: "r1", lastSeq: 0 });
+});
+
+test("refresh twice with a new message from the phone shows each message once, in order", async () => {
+  const a = [msg("1", "user", "oi"), msg("2", "assistant", "olá")];
+  const { client } = fakeClient({ history: [a, [...a, msg("3", "user", "do celular")]] });
+  const conv = createConversation(client, "S", memStore());
+  await conv.refresh();
+  await conv.refresh();
+  expect(conv.state().messages.map((m) => m.id)).toEqual(["1", "2", "3"]);
+});
+
+test("stop asks the server to stop the active run", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { client, calls } = fakeClient();
+  (client as any).streamRun = async (_id: string, _s: number, onEvent: (e: RunEvent) => void) => { await gate; onEvent(ev(0, "run.cancelled")); };
+  const conv = createConversation(client, "S", memStore());
+  const sending = conv.send("x", []);
+  await new Promise((r) => setTimeout(r, 0));
+  await conv.stop();
+  expect(calls.stopRun[0]).toEqual(["r1"]);
+  release();
+  await sending;
+  expect(conv.state().typing).toBe(false);
+});
+
+test("a connection error clears once a refresh succeeds again", async () => {
+  const { client } = fakeClient({ history: [[msg("1", "user", "oi")]] });
+  let fail = true;
+  const orig = client.getMessages;
+  (client as any).getMessages = async (id: string) => { if (fail) throw new HermesError("network", "x"); return orig(id); };
+  const conv = createConversation(client, "S", memStore());
+  await conv.refresh();
+  expect(conv.state().error).toBe("Sem conexão com o Hermes. O Tailscale está ligado?");
+  fail = false;
+  await conv.refresh();
+  expect(conv.state().error).toBeNull();
+});
