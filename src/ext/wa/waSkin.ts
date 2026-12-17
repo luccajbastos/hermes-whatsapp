@@ -108,7 +108,7 @@ export const waSkin: ChatSkin = {
     wallpaper.setAttribute("data-hwa-wallpaper", "");
     wallpaper.style.display = "none"; // until syncWallpaper() knows the doodle mask
     app.append(wallpaper, header, p.errorSlot, body, footer);
-    return { app, scroller, rows };
+    return { app, scroller, rows, headerHit: info };
   },
 
   bubble(m, extra, ticks) {

@@ -72,7 +72,8 @@ export type SkinParts = {
  */
 export type ChatSkin = {
   css: string;
-  layout(p: SkinParts, opts: ChatViewOptions): { app: HTMLElement; scroller: HTMLElement; rows: HTMLElement };
+  /** headerHit: the block that takes header clicks (holds avatar and name), when the skin has one */
+  layout(p: SkinParts, opts: ChatViewOptions): { app: HTMLElement; scroller: HTMLElement; rows: HTMLElement; headerHit?: HTMLElement };
   bubble(m: BubbleData, extra: string, ticks?: string): HTMLElement;
   day(label: string): HTMLElement;
 };
@@ -150,18 +151,19 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
   const sendBtn = el("button", "hwa-btn hwa-send", "➤");
   sendBtn.title = "Enviar";
   const avatar = makeAvatar(opts.agentName, opts.avatarUrl, "hwa-avatar", opts.color);
+  const { app, scroller: list, rows, headerHit } = skin.layout(
+    { avatar, name, sub, actions: opts.headerActions ?? [], errorSlot, quoteBox, preview, attach, file, input, stopBtn, sendBtn },
+    opts,
+  );
+  root.append(style, app);
   if (opts.onHeaderClick) {
-    for (const e of [avatar, name]) {
+    // one target per click: the skin's header block if it has one (WhatsApp overlays it), else avatar and name
+    for (const e of headerHit ? [headerHit] : [avatar, name]) {
       e.style.cursor = "pointer";
       e.title = "Dados do agente";
       e.addEventListener("click", () => opts.onHeaderClick!());
     }
   }
-  const { app, scroller: list, rows } = skin.layout(
-    { avatar, name, sub, actions: opts.headerActions ?? [], errorSlot, quoteBox, preview, attach, file, input, stopBtn, sendBtn },
-    opts,
-  );
-  root.append(style, app);
 
   let images: string[] = [];
   const renderPreview = () => {

@@ -1,5 +1,6 @@
 import type { AgentAbout, AgentJob } from "../../core/types";
 import { makeAvatar } from "../../ui/avatar";
+import { scheduleLabel } from "./schedule";
 import { WA } from "./waClasses";
 
 export type AboutInfo = { name: string; avatarUrl?: string; color?: string; description?: string };
@@ -96,7 +97,7 @@ export function mountAbout(host: HTMLElement, info: AboutInfo, load: () => Promi
       top.append(el("span", "hwa-job-name", j.name));
       if (j.paused) top.append(el("span", "hwa-job-paused", "pausado"));
       const meta = el("div", "hwa-job-meta");
-      if (j.schedule) meta.append(el("span", "hwa-job-when", j.schedule));
+      if (j.schedule) meta.append(el("span", "hwa-job-when", scheduleLabel(j.schedule)));
       meta.append(el("span", "hwa-job-next", `Próxima: ${whenLabel(j.nextRunAt, t)}`));
       meta.append(el("span", "hwa-job-last", `Última: ${whenLabel(j.lastRunAt, t)}${j.lastRunAt === null ? "" : mark(j.lastStatus)}`));
       row.append(top, meta);

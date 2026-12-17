@@ -97,3 +97,17 @@ test("the header avatar takes the agent color", () => {
   mountChatView(host, conv, { agentName: "Clipador", theme: "dark", color: "#2b5278" }, waSkin);
   expect((host.querySelector(".hwa-avatar") as HTMLElement).style.background).toContain("rgb(43, 82, 120)");
 });
+
+test("live bug: WhatsApp overlays the header info block, so a click on the block itself opens About", () => {
+  const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null } as ViewState;
+  const conv = { state: () => s, subscribe: () => () => {}, refresh: async () => {}, send: async () => {}, resume: async () => {}, answerApproval: async () => {}, stop: async () => {} } as Conversation;
+  const host = document.createElement("div");
+  host.className = "hwa-panel";
+  document.body.append(host);
+  let n = 0;
+  mountChatView(host, conv, { agentName: "Clipador", theme: "dark", onHeaderClick: () => n++ }, waSkin);
+  const info = host.querySelector("." + WA.headerInfo.split(" ").join(".")) as HTMLElement;
+  info.click();
+  expect(n).toBe(1);
+  expect(info.style.cursor).toBe("pointer");
+});

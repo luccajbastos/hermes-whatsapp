@@ -46,6 +46,7 @@ test("jobs list: name, schedule, next run, last run with ✓/✗, paused tag", a
   const rows = $$(".hwa-job");
   expect(rows.map((r) => r.querySelector(".hwa-job-name")!.textContent)).toEqual(["Cortes do dia", "Postar reels", "Relatório"]);
   expect(rows[0].textContent).toContain("todo dia 09:00");
+  expect(rows[1].querySelector(".hwa-job-when")!.textContent).toBe("a cada 2h");
   expect(rows[0].querySelector(".hwa-job-next")!.textContent).toBe("Próxima: amanhã 09:00");
   expect(rows[0].querySelector(".hwa-job-last")!.textContent).toBe("Última: hoje 09:02 ✓");
   expect(rows[1].querySelector(".hwa-job-next")!.textContent).toBe("Próxima: hoje 14:05");
