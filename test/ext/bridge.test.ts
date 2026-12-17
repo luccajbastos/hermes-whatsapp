@@ -91,3 +91,24 @@ test("while hidden and idle a dropped connection is not reopened until needed", 
   await tick();
   expect(n).toBe(1);
 });
+
+test("when the extension was reloaded (connect throws), it stops quietly and asks for a page reload", async () => {
+  const remote = createRemoteConversation(() => { throw new Error("Extension context invalidated."); });
+  expect(remote.state().error).toBe("A extensão foi atualizada. Recarregue a página do WhatsApp.");
+  await expect(remote.send("oi", [])).rejects.toThrow("Recarregue a página");
+  expect(() => remote.setVisible(true)).not.toThrow();
+});
+
+test("a reconnect that throws after a worker drop does not raise either", async () => {
+  let n = 0;
+  const workers: PortLike[] = [];
+  const remote = createRemoteConversation(() => {
+    if (n++ > 0) throw new Error("Extension context invalidated.");
+    const [c, w] = portPair(); exposeConversation(w, realishConv().conv); workers.push(w); return c;
+  });
+  remote.setVisible(true);
+  await tick();
+  workers[0].disconnect();
+  await tick();
+  expect(remote.state().error).toBe("A extensão foi atualizada. Recarregue a página do WhatsApp.");
+});

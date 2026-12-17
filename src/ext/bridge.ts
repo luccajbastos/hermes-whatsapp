@@ -57,7 +57,7 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
 
   const syncPing = () => {
     const want = state.typing && port;
-    if (want && !pinger) pinger = setInterval(() => port?.postMessage({ type: "ping" } satisfies ToWorker), PING_MS);
+    if (want && !pinger) pinger = setInterval(() => { try { port?.postMessage({ type: "ping" } satisfies ToWorker); } catch { die(); } }, PING_MS);
     if (!want && pinger) { clearInterval(pinger); pinger = null; }
   };
 
@@ -78,9 +78,26 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
     }
   };
 
-  function open(): PortLike {
+  const RELOAD = "A extensão foi atualizada. Recarregue a página do WhatsApp.";
+  let dead = false; // this copy belongs to an extension version that no longer exists
+  function die() {
+    dead = true;
+    closed = true;
+    if (pinger) { clearInterval(pinger); pinger = null; }
+    state = { ...state, typing: false, error: RELOAD };
+    subs.forEach((f) => f(state));
+  }
+
+  function open(): PortLike | null {
     if (port) return port;
-    const p = connect();
+    if (dead) return null;
+    let p: PortLike;
+    try {
+      p = connect();
+    } catch {
+      die();
+      return null;
+    }
     port = p;
     p.onMessage.addListener(onMessage);
     p.onDisconnect.addListener(() => {
@@ -97,9 +114,17 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
 
   const call = (method: Method, args: unknown[]) =>
     new Promise<any>((resolve, reject) => {
+      const p = open();
+      if (!p) return reject(new Error(RELOAD));
       const id = nextId++;
       pending.set(id, { resolve, reject });
-      open().postMessage({ type: "call", id, method, args } satisfies ToWorker);
+      try {
+        p.postMessage({ type: "call", id, method, args } satisfies ToWorker);
+      } catch {
+        pending.delete(id);
+        die();
+        reject(new Error(RELOAD));
+      }
     });
 
   open();
@@ -115,7 +140,7 @@ export function createRemoteConversation(connect: () => PortLike): RemoteConvers
     setVisible: (v) => {
       visible = v;
       if (v && !port) open(); // open() announces visibility itself
-      else port?.postMessage({ type: "visibility", visible: v } satisfies ToWorker);
+      else try { port?.postMessage({ type: "visibility", visible: v } satisfies ToWorker); } catch { die(); }
     },
     onAgent: (f) => { agentSubs.add(f); if (agent) f(agent); },
     close: () => { closed = true; port?.disconnect(); port = null; },
