@@ -261,3 +261,25 @@ test("bug: Esc typed inside the panel (routed by the key shield) closes it", () 
   inj.routeEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   expect(panel()!.hidden).toBe(true);
 });
+
+test("bug: page CSS that sets display on divs cannot keep a hidden panel/bar on screen", () => {
+  const css = document.createElement("style");
+  css.textContent = "body > div { display: block; } div[id] { display: flex; }";
+  document.head.append(css);
+  try {
+    setup();
+    contact().click();
+    expect(getComputedStyle(panel()!).display).not.toBe("none");
+    document.querySelector<HTMLElement>(".chat-a")!.click();
+    expect(getComputedStyle(panel()!).display).toBe("none");
+  } finally {
+    css.remove();
+  }
+});
+
+test("a pointerdown alone on another chat closes the panel (WhatsApp may cancel the mouse events)", () => {
+  setup();
+  contact().click();
+  document.querySelector(".chat-a")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(panel()!.hidden).toBe(true);
+});

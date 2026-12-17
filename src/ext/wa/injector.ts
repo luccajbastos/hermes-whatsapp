@@ -1,6 +1,7 @@
 import type { Conversation, ViewState } from "../../core/conversation";
 import { makeAvatar } from "../../ui/avatar";
 import type { mountChatView } from "../../ui/chatView";
+import { setShown } from "./show";
 import { chatName, formatForward, type ForwardedMessage } from "./messages";
 import { detectTheme, findAnchors, mainArea, type Anchors } from "./selectors";
 
@@ -140,7 +141,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
       const p = ensurePanel();
       if (!p) return;
       placePanel();
-      p.hidden = false;
+      setShown(p, true);
       open = true;
       mainAtOpen = doc.getElementById("main");
       chatAtOpen = chatName(doc);
@@ -154,7 +155,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   function hide() {
     if (!open) return;
     open = false;
-    if (panel) panel.hidden = true;
+    if (panel) setShown(panel, false);
     renderContact();
     deps.onVisibility(false);
   }
@@ -250,6 +251,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
   themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
   themeObserver.observe(doc.body, { attributes: true, attributeFilter: ["class", "style"] });
   doc.addEventListener("keydown", onKey);
+  win.addEventListener("pointerdown", onListPress, true);
   win.addEventListener("mousedown", onListPress, true);
   win.addEventListener("click", onListPress, true);
   win.addEventListener("resize", onWinResize);
@@ -278,6 +280,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): Injector {
       themeObserver.disconnect();
       unsubscribe();
       doc.removeEventListener("keydown", onKey);
+      win.removeEventListener("pointerdown", onListPress, true);
       win.removeEventListener("mousedown", onListPress, true);
       win.removeEventListener("click", onListPress, true);
       win.removeEventListener("resize", onWinResize);

@@ -44,3 +44,15 @@ test("no bar for messages without text, outside the chat, or while the agent pan
   hover('[data-id^="false_120@g.us_AAA"] .selectable-text');
   expect(document.getElementById("hwa-fwd")!.hidden).toBe(true);
 });
+
+test("bug: page CSS cannot keep the hidden bar on screen", () => {
+  const css = document.createElement("style");
+  css.textContent = "body > div { display: block; }";
+  document.head.append(css);
+  try {
+    const { host } = setup();
+    expect(getComputedStyle(host()).display).toBe("none");
+    hover('[data-id^="false_120@g.us_AAA"] .selectable-text');
+    expect(getComputedStyle(host()).display).not.toBe("none");
+  } finally { css.remove(); }
+});

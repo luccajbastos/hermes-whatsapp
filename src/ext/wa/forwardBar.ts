@@ -1,3 +1,4 @@
+import { setShown } from "./show";
 import { readMessage, type ForwardedMessage } from "./messages";
 
 export type ForwardMode = "send" | "comment";
@@ -23,8 +24,8 @@ button:hover { background: rgba(0,168,132,.18); }
 export function startForwardBar(doc: Document, deps: ForwardBarDeps, agentName = "agente") {
   const host = doc.createElement("div");
   host.id = "hwa-fwd";
-  host.hidden = true;
   host.style.cssText = "position:fixed;z-index:1001;";
+  setShown(host, false);
   const root = host.attachShadow({ mode: deps.shadowMode ?? "closed" });
   const style = doc.createElement("style");
   style.textContent = CSS;
@@ -38,7 +39,7 @@ export function startForwardBar(doc: Document, deps: ForwardBarDeps, agentName =
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       const m = current;
-      host.hidden = true;
+      setShown(host, false);
       current = null;
       if (m) deps.onForward(m, mode);
     });
@@ -57,11 +58,11 @@ export function startForwardBar(doc: Document, deps: ForwardBarDeps, agentName =
   const onOver = (e: Event) => {
     const t = e.target as Element | null;
     if (!t || host.contains(t)) return;
-    if (deps.isPanelOpen()) { host.hidden = true; return; }
+    if (deps.isPanelOpen()) { setShown(host, false); return; }
     const box = t.closest?.("[data-id]");
     if (box === currentBox && !host.hidden) return;
     const m = box ? readMessage(t) : null;
-    if (!m || !box) { host.hidden = true; currentBox = null; return; } // (moving onto the bar itself returned above)
+    if (!m || !box) { setShown(host, false); currentBox = null; return; } // (moving onto the bar itself returned above)
     current = m;
     currentBox = box;
     const r = (box.querySelector("[data-pre-plain-text]") ?? box).getBoundingClientRect();
@@ -69,9 +70,9 @@ export function startForwardBar(doc: Document, deps: ForwardBarDeps, agentName =
     bar.className = `bar${dark ? " dark" : ""}`;
     host.style.top = `${Math.max(0, r.top - 14)}px`; // overlaps the bubble: moving up to it never crosses another message
     host.style.left = `${Math.max(0, r.right - 190)}px`;
-    host.hidden = false;
+    setShown(host, true);
   };
-  const onScroll = () => { host.hidden = true; currentBox = null; };
+  const onScroll = () => { setShown(host, false); currentBox = null; };
 
   doc.addEventListener("mouseover", onOver, true);
   doc.addEventListener("scroll", onScroll, true);
