@@ -45,3 +45,15 @@ test("http links become safe anchors; javascript: does not", () => {
 test("line breaks are preserved", () => {
   expect(html("a\nb").querySelectorAll("br")).toHaveLength(1);
 });
+
+test("blank lines between sections are kept as an empty line, like WhatsApp", () => {
+  const d = html("Fala, Lucca!\n\n📊 Desempenho\nYouTube: 7.456\n\n\nFim");
+  expect(d.querySelectorAll("br")).toHaveLength(6); // 1+1 (blank) + 1 + 1+2 (two blanks)
+  expect(d.textContent).toBe("Fala, Lucca!📊 DesempenhoYouTube: 7.456Fim");
+});
+
+test("blank lines around a list do not pile up breaks", () => {
+  const d = html("Itens:\n\n- a\n- b\n\nfim");
+  expect(d.querySelector("ul")).not.toBeNull();
+  expect(d.querySelectorAll("br")).toHaveLength(0);
+});

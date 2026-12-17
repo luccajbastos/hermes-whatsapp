@@ -46,13 +46,21 @@ export function renderMarkdown(text: string): DocumentFragment {
   const frag = document.createDocumentFragment();
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let buf: string[] = [];
-  const flush = () => { if (buf.length) { paragraph(buf, frag); buf = []; } };
-  const sep = () => { if (frag.lastChild && frag.lastChild.nodeName !== "UL" && frag.lastChild.nodeName !== "OL" && frag.lastChild.nodeName !== "PRE") frag.appendChild(document.createElement("br")); };
+  let blanks = 0; // blank lines since the last text: each one shows as an empty line, like WhatsApp
+  const isBlock = (n: Node | null) => !!n && (n.nodeName === "UL" || n.nodeName === "OL" || n.nodeName === "PRE");
+  const flush = () => {
+    if (!buf.length) return;
+    if (frag.lastChild && !isBlock(frag.lastChild)) for (let k = 0; k <= blanks; k++) frag.appendChild(document.createElement("br"));
+    paragraph(buf, frag);
+    buf = [];
+    blanks = 0;
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line.trim().startsWith("```")) {
       flush();
+      blanks = 0;
       const code: string[] = [];
       for (i++; i < lines.length && !lines[i].trim().startsWith("```"); i++) code.push(lines[i]);
       const pre = document.createElement("pre");
@@ -64,6 +72,7 @@ export function renderMarkdown(text: string): DocumentFragment {
     const ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
     if (ul || ol) {
       flush();
+      blanks = 0;
       const tag = ul ? "UL" : "OL";
       let list = frag.lastChild as HTMLElement | null;
       if (!list || list.nodeName !== tag) { list = document.createElement(tag.toLowerCase()); frag.appendChild(list); }
@@ -74,7 +83,7 @@ export function renderMarkdown(text: string): DocumentFragment {
     }
     if (line.trim() === "") {
       flush();
-      sep();
+      if (frag.lastChild) blanks++;
       continue;
     }
     buf.push(line);
