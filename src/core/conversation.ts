@@ -36,6 +36,7 @@ const TERMINAL_STATUS = new Set(["completed", "failed", "cancelled", "interrupte
 export function errorText(e: unknown): string {
   if (e instanceof HermesError) {
     if (e.kind === "auth") return "Chave da API recusada pelo Hermes.";
+    if (e.kind === "forbidden") return "O Hermes bloqueou a origem deste app (403). Falta liberar a origem no Hermes.";
     if (e.kind === "network") return "Sem conexão com o Hermes. O Tailscale está ligado?";
     if (e.kind === "server") return `O Hermes respondeu com erro (${e.status}).`;
     return e.message;

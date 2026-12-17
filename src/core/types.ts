@@ -10,7 +10,7 @@ export type RunEvent = { seq: number; event: string; data: Record<string, unknow
 
 export type ApiConfig = { baseUrl: string; apiKey: string };
 
-export type HermesErrorKind = "auth" | "network" | "server" | "not_found" | "bad_request";
+export type HermesErrorKind = "auth" | "forbidden" | "network" | "server" | "not_found" | "bad_request";
 
 export class HermesError extends Error {
   constructor(public kind: HermesErrorKind, message: string, public status?: number) {

@@ -92,6 +92,18 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     badge.textContent = String(unread);
   };
 
+  let resizeObs: ResizeObserver | null = null;
+  // Pin the panel to the VISIBLE box of the right-hand column (its DOM box can be taller than the window).
+  function placePanel() {
+    if (!panel || !anchors) return;
+    const r = anchors.mainHost.getBoundingClientRect();
+    const vh = doc.defaultView?.innerHeight || r.height;
+    const top = Math.max(0, r.top);
+    const height = Math.max(0, Math.min(r.bottom, vh || r.bottom) - top) || r.height;
+    Object.assign(panel.style, { top: `${top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${height}px` });
+  }
+  const onWinResize = () => placePanel();
+
   function ensurePanel(): HTMLElement | null {
     if (!anchors) return null;
     if (panel && anchors.mainHost.contains(panel)) return panel;
@@ -99,13 +111,16 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     view?.destroy();
     view = null;
     const host = anchors.mainHost;
-    if (doc.defaultView?.getComputedStyle(host).position === "static") host.style.position = "relative";
     panel = doc.createElement("div");
     panel.id = "hwa-panel";
-    panel.style.cssText = "position:absolute;inset:0;z-index:1000;";
+    panel.style.cssText = "position:fixed;z-index:1000;";
     const root = panel.attachShadow({ mode: "open" });
     host.append(panel);
     view = deps.mount(root, deps.conversation, { agentName: deps.agentName, avatarUrl: deps.avatarUrl, theme });
+    placePanel();
+    resizeObs?.disconnect();
+    resizeObs = typeof ResizeObserver === "function" ? new ResizeObserver(placePanel) : null;
+    resizeObs?.observe(host);
     return panel;
   }
 
@@ -113,6 +128,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
     try {
       const p = ensurePanel();
       if (!p) return;
+      placePanel();
       p.hidden = false;
       open = true;
       unread = 0;
@@ -207,6 +223,7 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
   themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
   themeObserver.observe(doc.body, { attributes: true, attributeFilter: ["class", "style"] });
   doc.addEventListener("keydown", onKey);
+  doc.defaultView?.addEventListener("resize", onWinResize);
   const onTakeover = () => api.stop();
   doc.addEventListener(TAKEOVER, onTakeover);
 
@@ -219,6 +236,8 @@ export function startInjector(doc: Document, deps: InjectorDeps): { stop(): void
       themeObserver.disconnect();
       unsubscribe();
       doc.removeEventListener("keydown", onKey);
+      doc.defaultView?.removeEventListener("resize", onWinResize);
+      resizeObs?.disconnect();
       detach();
       contact = null;
     },

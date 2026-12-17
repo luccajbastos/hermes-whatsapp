@@ -123,3 +123,9 @@ test("5xx becomes kind server and 404 kind not_found", async () => {
   await expect(c.listModels()).rejects.toMatchObject({ kind: "server", status: 502 });
   await expect(c.getRun("R")).rejects.toMatchObject({ kind: "not_found" });
 });
+
+test("403 becomes kind forbidden (origin blocked), not auth", async () => {
+  const f = fakeFetch({ "GET /v1/models": () => new Response("", { status: 403 }) });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  await expect(c.listModels()).rejects.toMatchObject({ kind: "forbidden", status: 403 });
+});

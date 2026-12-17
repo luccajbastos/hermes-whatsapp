@@ -140,3 +140,13 @@ test("if something keeps removing the contact, the injector gives up instead of 
   fighter.disconnect();
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("desisti"));
 });
+
+test("the panel is pinned to the visible box of the main column (fixed, same rect)", () => {
+  setup();
+  const main = document.querySelector(".main-col") as HTMLElement;
+  main.getBoundingClientRect = () => ({ top: 0, left: 420, width: 900, height: 700, right: 1320, bottom: 700, x: 420, y: 0, toJSON() {} }) as DOMRect;
+  contact().click();
+  const p = panel()!;
+  expect(p.style.position).toBe("fixed");
+  expect([p.style.top, p.style.left, p.style.width, p.style.height]).toEqual(["0px", "420px", "900px", "700px"]);
+});

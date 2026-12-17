@@ -1,6 +1,7 @@
 import { createHermesClient } from "../core/hermesClient";
 import { errorText } from "../core/conversation";
 import { loadConfig, type ExtConfig } from "./config";
+import { ORIGIN_RULE_ID, originRule } from "./originRule";
 
 const FIELDS = ["baseUrl", "apiKey", "agentName", "avatarUrl", "sessionTitle"] as const;
 const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
@@ -23,6 +24,7 @@ async function init() {
     status("Testando…", true);
     const cfg = read();
     try {
+      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [ORIGIN_RULE_ID], addRules: [originRule(chrome.runtime.id, cfg.baseUrl)] });
       const models = await createHermesClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }).listModels();
       status(`Conectado. Modelo: ${models.join(", ") || "—"}`, true);
     } catch (e) {

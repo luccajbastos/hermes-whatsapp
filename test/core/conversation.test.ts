@@ -193,3 +193,9 @@ test("a connection error clears once a refresh succeeds again", async () => {
   await conv.refresh();
   expect(conv.state().error).toBeNull();
 });
+
+test("forbidden has its own message", async () => {
+  const c = createConversation(fakeClient({ startError: new HermesError("forbidden", "x", 403) }).client, "S", memStore());
+  await c.send("oi", []);
+  expect(c.state().error).toBe("O Hermes bloqueou a origem deste app (403). Falta liberar a origem no Hermes.");
+});

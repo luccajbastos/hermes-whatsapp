@@ -23,7 +23,7 @@ export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fet
     }
     if (res.ok) return res;
     const status = res.status;
-    const kind = status === 401 || status === 403 ? "auth" : status === 404 ? "not_found" : status >= 500 ? "server" : "bad_request";
+    const kind = status === 401 ? "auth" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status >= 500 ? "server" : "bad_request";
     let message = `HTTP ${status}`;
     try {
       const body = await res.json();
