@@ -9,6 +9,8 @@ export type ViewState = {
   streamingText: string;
   typing: boolean;
   toolStatus: string | null;
+  /** What the agent is doing now, shown in the chat: "Pensando…", "Usando <tool>…", "Digitando…". */
+  activity: string | null;
   approval: Approval | null;
   error: string | null;
   activeRunId: string | null;
@@ -32,6 +34,8 @@ export type Conversation = {
 type RunClient = Pick<HermesClient, "getMessages" | "startRun" | "streamRun" | "getRun" | "approve" | "stopRun">;
 
 const RUN_KEY = "run";
+const THINKING = "Pensando…";
+const WRITING = "Digitando…";
 const TERMINAL = new Set(["run.completed", "run.failed", "run.cancelled", "run.interrupted"]);
 const TERMINAL_STATUS = new Set(["completed", "failed", "cancelled", "interrupted", "stopped"]);
 
@@ -52,7 +56,7 @@ export function createConversation(client: RunClient, sessionId: string, store: 
   const retryDelayMs = opts.retryDelayMs ?? 2_000;
   const maxRetries = opts.maxRetries ?? 3;
   let s: ViewState = {
-    messages: [], pending: null, streamingText: "", typing: false, toolStatus: null,
+    messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null,
     approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null,
   };
   let busy = false; // a send or a follow is in flight (guards against double runs)
@@ -78,13 +82,13 @@ export function createConversation(client: RunClient, sessionId: string, store: 
     await store.set(RUN_KEY, null);
     stickyError = !!error;
     await refresh();
-    set({ pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, activeRunId: null, lastSeq: -1, ...(error ? { error } : {}) });
+    set({ pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, activeRunId: null, lastSeq: -1, ...(error ? { error } : {}) });
   }
 
   /** Stop following without forgetting the saved run (resume() picks it up later). */
   function detachRun(error: string) {
     stickyError = false;
-    set({ pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, activeRunId: null, error });
+    set({ pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, activeRunId: null, error });
   }
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -92,15 +96,23 @@ export function createConversation(client: RunClient, sessionId: string, store: 
   function onEvent(runId: string, e: RunEvent): string | null {
     // Deltas are not shown (the reply appears only when complete) and are not persisted:
     // resume() replays the run from the start anyway.
-    if (e.event === "message.delta") return null;
+    if (e.event === "message.delta") {
+      if (s.activity !== WRITING) set({ activity: WRITING });
+      return null;
+    }
     if (e.seq >= 0) {
       s = { ...s, lastSeq: e.seq };
       void store.set(RUN_KEY, { activeRunId: runId, lastSeq: e.seq });
     }
     const d = e.data;
     switch (e.event) {
-      case "tool.started": set({ toolStatus: `usando: ${String(d.tool ?? "ferramenta")}` }); break;
-      case "tool.completed": set({ toolStatus: null }); break;
+      case "tool.started": {
+        const tool = String(d.tool ?? "ferramenta");
+        set({ toolStatus: `usando: ${tool}`, activity: `Usando ${tool}…` });
+        break;
+      }
+      case "tool.completed": set({ toolStatus: null, activity: THINKING }); break;
+      case "reasoning.available": set({ activity: THINKING }); break;
       case "approval.request":
         set({ approval: {
           runId,
@@ -116,7 +128,7 @@ export function createConversation(client: RunClient, sessionId: string, store: 
   }
 
   async function follow(runId: string, fromSeq: number, attempt = 0): Promise<void> {
-    set({ activeRunId: runId, typing: true, lastSeq: fromSeq, streamingText: fromSeq < 0 ? "" : s.streamingText });
+    set({ activeRunId: runId, typing: true, activity: fromSeq < 0 ? THINKING : s.activity ?? THINKING, lastSeq: fromSeq, streamingText: fromSeq < 0 ? "" : s.streamingText });
     let terminal: string | null = null;
     let failure: string | null = null;
     let dropped: unknown = null;
@@ -159,13 +171,13 @@ export function createConversation(client: RunClient, sessionId: string, store: 
     busy = true;
     try {
       stickyError = false;
-      set({ pending: { text, images }, failedSend: null, typing: true, error: null, streamingText: "", toolStatus: null });
+      set({ pending: { text, images }, failedSend: null, typing: true, error: null, streamingText: "", toolStatus: null, activity: THINKING });
       let runId: string;
       try {
         runId = await client.startRun(sessionId, text, images);
       } catch (e) {
         stickyError = true;
-        set({ pending: null, typing: false, failedSend: { text, images }, error: errorText(e) });
+        set({ pending: null, typing: false, activity: null, failedSend: { text, images }, error: errorText(e) });
         return;
       }
       await store.set(RUN_KEY, { activeRunId: runId, lastSeq: -1 });

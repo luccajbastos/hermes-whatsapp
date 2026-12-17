@@ -1,7 +1,7 @@
 import { mountChatView, type ChatSkin } from "../../src/ui/chatView";
 import type { Conversation, ViewState } from "../../src/core/conversation";
 
-const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null };
+const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null };
 
 function fakeConv(initial: Partial<ViewState> = {}) {
   let s: ViewState = { ...base, ...initial };
@@ -64,6 +64,28 @@ export function chatViewContract(name: string, s: ChatSkin | undefined) {
       expect(root.querySelector(".hwa-sub")!.textContent).toBe("usando: terminal");
     });
     
+    test("while the agent works an agent bubble shows the activity with three dots, and goes away after", () => {
+      const { root, push } = mount();
+      expect(root.querySelector(".hwa-typing")).toBeNull();
+      push({ typing: true, activity: "Pensando…" });
+      const b = root.querySelector(".hwa-msg.hwa-in.hwa-typing")!;
+      expect(b.querySelector(".hwa-typing-label")!.textContent).toBe("Pensando…");
+      expect(b.querySelectorAll(".hwa-dots > span")).toHaveLength(3);
+      push({ activity: "Usando terminal…" });
+      expect(root.querySelector(".hwa-typing-label")!.textContent).toBe("Usando terminal…");
+      expect(root.querySelectorAll(".hwa-typing")).toHaveLength(1);
+      push({ typing: false, activity: null });
+      expect(root.querySelector(".hwa-typing")).toBeNull();
+    });
+
+    test("the activity bubble sits after the pending message and gives way to an approval request", () => {
+      const { root, push } = mount({ pending: { text: "vai", images: [] }, typing: true, activity: "Pensando…" });
+      const all = [...root.querySelectorAll(".hwa-msg")];
+      expect(all.at(-1)!.classList.contains("hwa-typing")).toBe(true);
+      push({ approval: { runId: "r", choices: ["once", "deny"] } });
+      expect(root.querySelector(".hwa-typing")).toBeNull();
+    });
+
     test("pending message shows a single tick and streaming text shows as an agent bubble", () => {
       const { root } = mount({ pending: { text: "vai", images: [] }, typing: true, streamingText: "parcial" });
       expect(root.querySelector(".hwa-pending .hwa-ticks")!.textContent).toBe("✓");

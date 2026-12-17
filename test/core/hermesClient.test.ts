@@ -21,7 +21,7 @@ const json = (body: string | object, status = 200) =>
   new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 test("every call sends the bearer key and the profile prefix", async () => {
-  const f = fakeFetch({ "GET /api/sessions?title=Canal%20WhatsApp": () => json(fx("session-find.json")) });
+  const f = fakeFetch({ "GET /api/sessions?title=Canal%20WhatsApp&source=api_server&limit=200": () => json(fx("session-find.json")) });
   const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
   await c.findSessionByTitle("Canal WhatsApp");
   expect(f.calls[0].url.startsWith(BASE + "/")).toBe(true);
@@ -29,7 +29,7 @@ test("every call sends the bearer key and the profile prefix", async () => {
 });
 
 test("ensureSession reuses an existing session with that title", async () => {
-  const f = fakeFetch({ "GET /api/sessions?title=Canal%20WhatsApp": () => json(fx("session-find.json")) });
+  const f = fakeFetch({ "GET /api/sessions?title=Canal%20WhatsApp&source=api_server&limit=200": () => json(fx("session-find.json")) });
   const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
   expect(await c.ensureSession("Canal WhatsApp")).toBe("api_1797466521_8019f8b8");
   expect(f.calls.filter((x) => x.init.method === "POST")).toHaveLength(0);
@@ -37,12 +37,25 @@ test("ensureSession reuses an existing session with that title", async () => {
 
 test("ensureSession creates the session when none has that title", async () => {
   const f = fakeFetch({
-    "GET /api/sessions?title=Canal%20WhatsApp": () => json(fx("session-find-empty.json")),
+    "GET /api/sessions?title=Canal%20WhatsApp&source=api_server&limit=200": () => json(fx("session-find-empty.json")),
+    "GET /api/sessions?source=api_server&limit=200&offset=0": () => json({ object: "list", data: [], has_more: false }),
     "POST /api/sessions": () => json(fx("session-create.json"), 201),
   });
   const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
   expect(await c.ensureSession("Canal WhatsApp")).toBe("api_1797466521_8019f8b8");
-  expect(JSON.parse(String(f.calls[1].init.body))).toEqual({ title: "Canal WhatsApp", source: "api_server" });
+  expect(JSON.parse(String(f.calls[2].init.body))).toEqual({ title: "Canal WhatsApp", source: "api_server" });
+});
+
+test("ensureSession finds a session the title search misses (Hermes only searches a window of recent matches)", async () => {
+  const row = (id: string, title: string) => ({ id, title, source: "api_server" });
+  const f = fakeFetch({
+    "GET /api/sessions?title=Clipador&source=api_server&limit=200": () => json({ object: "list", data: [], has_more: false }),
+    "GET /api/sessions?source=api_server&limit=200&offset=0": () => json({ object: "list", data: [row("a", "Outra")], has_more: true }),
+    "GET /api/sessions?source=api_server&limit=200&offset=200": () => json({ object: "list", data: [row("api_1797468077_7f75d439", "Clipador")], has_more: false }),
+  });
+  const c = createHermesClient({ baseUrl: BASE, apiKey: "k" }, f.impl);
+  expect(await c.ensureSession("Clipador")).toBe("api_1797468077_7f75d439");
+  expect(f.calls.filter((x) => x.init.method === "POST")).toHaveLength(0);
 });
 
 test("getMessages keeps only visible user/assistant text, in order, and marks images", async () => {

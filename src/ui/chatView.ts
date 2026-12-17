@@ -35,6 +35,17 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 
 /** Read an image file as a data URL, downscaled to MAX_IMAGE_SIDE when the browser can. */
+const ACTIVITY_CSS = `
+.hwa-typing .hwa-time, .hwa-typing .hwa-time-spacer, .hwa-typing .hwa-meta, .hwa-typing .hwa-spacer { display: none !important; }
+.hwa-typing-label { font-style: italic; opacity: .85; margin-right: 8px; }
+.hwa-dots { display: inline-flex; gap: 3px; vertical-align: middle; }
+.hwa-dots > span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .35; animation: hwa-dot 1.2s infinite ease-in-out; }
+.hwa-dots > span:nth-child(2) { animation-delay: .2s; }
+.hwa-dots > span:nth-child(3) { animation-delay: .4s; }
+@keyframes hwa-dot { 0%, 60%, 100% { opacity: .35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .hwa-dots > span { animation: none; opacity: .6; } }
+`;
+
 export async function readImage(file: Blob): Promise<string> {
   const raw = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
@@ -111,7 +122,7 @@ export const defaultSkin: ChatSkin = {
 
 export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation, opts: ChatViewOptions, skin: ChatSkin = defaultSkin) {
   const style = el("style");
-  style.textContent = skin.css;
+  style.textContent = skin.css + ACTIVITY_CSS;
   const name = el("div", "hwa-name", opts.agentName);
   const sub = el("div", "hwa-sub", "online");
   const errorSlot = el("div");
@@ -265,7 +276,8 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
       lastRole = last?.role ?? "";
     }
 
-    const tSig = JSON.stringify([s.pending, s.streamingText, s.approval]);
+    const activity = s.typing && !s.approval && !s.streamingText ? s.activity : null;
+    const tSig = JSON.stringify([s.pending, s.streamingText, s.approval, activity]);
     if (tSig !== tailSig) {
       if (s.pending && !tailSig.includes(JSON.stringify(s.pending.text))) scroll = true; // user just sent
       tailSig = tSig;
@@ -273,6 +285,13 @@ export function mountChatView(root: ShadowRoot | HTMLElement, conv: Conversation
       const now = Date.now();
       if (s.pending) place(nodes, { role: "user", text: s.pending.text, images: s.pending.images, at: now }, "hwa-pending", "✓");
       if (s.streamingText) place(nodes, { role: "assistant", text: s.streamingText, images: [], at: now }, "hwa-streaming");
+      if (activity) {
+        // the agent's bubble, like WhatsApp's "typing" one: what it is doing now and three dots
+        place(nodes, { role: "assistant", text: "", images: [], at: now }, "hwa-typing");
+        const dots = el("span", "hwa-dots");
+        dots.append(el("span"), el("span"), el("span"));
+        nodes.at(-1)!.querySelector(".hwa-text")?.replaceChildren(el("span", "hwa-typing-label", activity), dots);
+      }
       if (s.approval) {
         const a = s.approval;
         const box = el("div", "hwa-approval");

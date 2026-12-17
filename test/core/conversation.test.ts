@@ -61,6 +61,28 @@ test("tool events set and clear the tool status", async () => {
   expect(conv.state().toolStatus).toBeNull();
 });
 
+test("activity walks Pensando → Usando → Pensando → Digitando and clears at the end", async () => {
+  const seen: (string | null)[] = [];
+  const { client } = fakeClient({ runs: [{ events: [
+    ev(0, "tool.started", { tool: "terminal" }), ev(1, "tool.completed", { tool: "terminal" }),
+    ev(2, "reasoning.available", { text: "hmm" }),
+    ev(3, "message.delta", { delta: "ol" }), ev(4, "message.delta", { delta: "á" }), ev(5, "run.completed"),
+  ] }] });
+  const conv = createConversation(client, "S", memStore());
+  conv.subscribe((s) => { if (seen.at(-1) !== s.activity) seen.push(s.activity); });
+  await conv.send("x", []);
+  expect(seen).toEqual(["Pensando…", "Usando terminal…", "Pensando…", "Digitando…", null]);
+});
+
+test("activity clears when the send fails and when the run fails", async () => {
+  const a = createConversation(fakeClient({ startError: new HermesError("network", "x") }).client, "S", memStore());
+  await a.send("oi", []);
+  expect(a.state().activity).toBeNull();
+  const b = createConversation(fakeClient({ runs: [{ events: [ev(0, "run.failed", { error: "x" })] }] }).client, "S", memStore());
+  await b.send("oi", []);
+  expect(b.state().activity).toBeNull();
+});
+
 test("approval.request is exposed and answerApproval sends the choice and clears it", async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));

@@ -45,7 +45,7 @@ test("a valid key is saved, opens the shared session and shows its history", asy
   (document.querySelector("button.hwa-login") as HTMLButtonElement).click();
   await flush();
   expect(localStorage.getItem("hwa.apiKey")).toBe("boa");
-  expect(f.urls).toContain(`GET ${ORIGIN}/p/clipador/api/sessions?title=Canal%20WhatsApp`);
+  expect(f.urls).toContain(`GET ${ORIGIN}/p/clipador/api/sessions?title=Canal%20WhatsApp&source=api_server&limit=200`);
   const root = document.querySelector("#app")!.shadowRoot ?? document;
   expect(root.querySelector(".hwa-msg .hwa-text")!.textContent).toBe("olá");
 });

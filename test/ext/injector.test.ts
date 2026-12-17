@@ -7,7 +7,7 @@ import type { Conversation, ViewState } from "../../src/core/conversation";
 import type { ChatMessage } from "../../src/core/types";
 
 const WA = readFileSync("test/fixtures/wa-dom.html", "utf8");
-const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null };
+const base: ViewState = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null };
 const m = (id: string, role: "user" | "assistant", text: string): ChatMessage => ({ id, role, text, images: [], at: Number(id) * 1000 });
 const flush = () => new Promise((r) => setTimeout(r, 0));
 

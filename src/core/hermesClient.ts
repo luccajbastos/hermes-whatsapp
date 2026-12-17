@@ -42,9 +42,20 @@ export function createHermesClient(cfg: ApiConfig, fetchImpl: typeof fetch = fet
   const postJson = async (path: string, body: unknown) =>
     (await request(path, { method: "POST", body: JSON.stringify(body) })).json();
 
+  type SessionRow = { id?: unknown; title?: string };
+  const byTitle = (rows: SessionRow[] | undefined, title: string) => (rows ?? []).find((s) => s.title === title);
+
+  // Hermes' title search only looks at a window of recent text matches: a title that also appears
+  // in many other sessions (e.g. the agent's own name) falls outside it. Sessions this channel
+  // creates are source=api_server, so ask for those, and if the search still misses, walk that list.
   async function findSessionByTitle(title: string): Promise<string | null> {
-    const body = await getJson(`/api/sessions?title=${encodeURIComponent(title)}`);
-    const hit = (body.data ?? []).find((s: { title?: string }) => s.title === title);
+    const body = await getJson(`/api/sessions?title=${encodeURIComponent(title)}&source=api_server&limit=200`);
+    let hit = byTitle(body.data, title);
+    for (let offset = 0, page = 0; !hit && page < 25; offset += 200, page++) {
+      const list = await getJson(`/api/sessions?source=api_server&limit=200&offset=${offset}`);
+      hit = byTitle(list.data, title);
+      if (!list.has_more) break;
+    }
     return hit ? String(hit.id) : null;
   }
 

@@ -10,7 +10,7 @@ chatViewContract("WhatsApp skin (extension)", waSkin);
 const has = (el: Element | null, classes: string) => !!el && classes.split(" ").every((c) => el.classList.contains(c));
 
 function mountWa(state: Partial<ViewState>) {
-  const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null, ...state } as ViewState;
+  const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null, ...state } as ViewState;
   const conv = { state: () => s, subscribe: () => () => {}, refresh: async () => {}, send: async () => {}, resume: async () => {}, answerApproval: async () => {}, stop: async () => {} } as Conversation;
   const host = document.createElement("div");
   host.id = "hwa-panel-x";
@@ -89,7 +89,7 @@ test("agent color rules touch only the agent's (incoming) bubbles, never the use
 });
 
 test("the header avatar takes the agent color", () => {
-  const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null } as ViewState;
+  const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null } as ViewState;
   const conv = { state: () => s, subscribe: () => () => {}, refresh: async () => {}, send: async () => {}, resume: async () => {}, answerApproval: async () => {}, stop: async () => {} } as Conversation;
   const host = document.createElement("div");
   host.className = "hwa-panel";
@@ -99,7 +99,7 @@ test("the header avatar takes the agent color", () => {
 });
 
 test("live bug: WhatsApp overlays the header info block, so a click on the block itself opens About", () => {
-  const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null } as ViewState;
+  const s = { messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null, approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null } as ViewState;
   const conv = { state: () => s, subscribe: () => () => {}, refresh: async () => {}, send: async () => {}, resume: async () => {}, answerApproval: async () => {}, stop: async () => {} } as Conversation;
   const host = document.createElement("div");
   host.className = "hwa-panel";

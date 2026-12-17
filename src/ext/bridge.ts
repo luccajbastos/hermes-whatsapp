@@ -32,7 +32,7 @@ export type ToContent =
   | { type: "agent"; agent: AgentInfo };
 
 export const EMPTY_STATE: ViewState = {
-  messages: [], pending: null, streamingText: "", typing: false, toolStatus: null,
+  messages: [], pending: null, streamingText: "", typing: false, toolStatus: null, activity: null,
   approval: null, error: null, activeRunId: null, lastSeq: -1, failedSend: null,
 };
 
